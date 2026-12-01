@@ -1,0 +1,28 @@
+name: release
+# A tag vX.Y.Z publishes the binaries, SHA256SUMS and install.sh that the configurator's install command downloads.
+on:
+  push:
+    tags: ["v*"]
+permissions:
+  contents: write
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - run: go test ./...
+      - name: build
+        run: |
+          mkdir dist
+          for arch in amd64 arm64; do
+            CGO_ENABLED=0 GOOS=linux GOARCH=$arch go build -trimpath -ldflags "-s -w -X main.version=${GITHUB_REF_NAME}" -o dist/control-plane-linux-$arch ./cmd/control-plane
+          done
+          cp scripts/install.sh dist/install.sh
+          (cd dist && sha256sum control-plane-linux-* install.sh > SHA256SUMS)
+      - name: publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" dist/* --title "$GITHUB_REF_NAME" --notes "control-plane $GITHUB_REF_NAME: binaries, SHA256SUMS, install.sh"

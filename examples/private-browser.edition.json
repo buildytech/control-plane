@@ -1,0 +1,43 @@
+{
+  "schemaVersion": 1,
+  "edition": "box-private",
+  "profile": "private-browser",
+  "contour": "eu",
+  "dataRegion": "eu",
+  "channel": "stable",
+  "runtimes": [
+    "pi",
+    "cursor-sdk"
+  ],
+  "providers": [
+    {
+      "id": "openrouter",
+      "label": "OpenRouter",
+      "jurisdiction": "global",
+      "baseUrl": "https://openrouter.ai/api/v1",
+      "keyEnv": "VIBECHAT_OPENROUTER_KEY",
+      "headers": {
+        "X-Title": "VibeChat"
+      },
+      "models": [
+        {
+          "id": "gpt-oss-120b",
+          "label": "gpt-oss-120b",
+          "upstream": "openai/gpt-oss-120b",
+          "contextWindow": 131072,
+          "maxTokens": 8192
+        }
+      ]
+    }
+  ],
+  "templates": [
+    "svelte",
+    "react",
+    "templ"
+  ],
+  "branding": {
+    "name": "VibeChat",
+    "appDomain": "app.example.com",
+    "previewDomain": "preview.localhost"
+  }
+}

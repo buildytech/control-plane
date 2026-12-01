@@ -1,0 +1,6 @@
+/control-plane
+/testissuer
+/cp-data/
+/dist/
+*.env
+!*.env.example

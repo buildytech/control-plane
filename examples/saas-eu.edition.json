@@ -1,0 +1,123 @@
+{
+  "schemaVersion": 1,
+  "edition": "box-eu",
+  "profile": "saas-eu",
+  "contour": "eu",
+  "dataRegion": "eu",
+  "channel": "stable",
+  "runtimes": [
+    "pi"
+  ],
+  "providers": [
+    {
+      "id": "openrouter",
+      "label": "OpenRouter",
+      "jurisdiction": "global",
+      "baseUrl": "https://openrouter.ai/api/v1",
+      "keyEnv": "VIBECHAT_OPENROUTER_KEY",
+      "headers": {
+        "X-Title": "VibeChat"
+      },
+      "models": [
+        {
+          "id": "gpt-oss-120b",
+          "label": "gpt-oss-120b",
+          "upstream": "openai/gpt-oss-120b",
+          "contextWindow": 131072,
+          "maxTokens": 8192
+        }
+      ]
+    },
+    {
+      "id": "xai",
+      "label": "xAI Grok",
+      "jurisdiction": "us",
+      "baseUrl": "https://api.x.ai/v1",
+      "keyEnv": "VIBECHAT_XAI_KEY",
+      "models": [
+        {
+          "id": "grok-4.20",
+          "label": "Grok 4.20",
+          "upstream": "grok-4.20-0309-non-reasoning",
+          "contextWindow": 2000000,
+          "maxTokens": 8192
+        }
+      ]
+    }
+  ],
+  "templates": [
+    "svelte",
+    "react",
+    "templ"
+  ],
+  "auth": {
+    "kind": "oidc",
+    "issuers": [
+      {
+        "issuer": "http://127.0.0.1:8099",
+        "label": "Test issuer",
+        "registration": "dcr"
+      }
+    ]
+  },
+  "access": {
+    "signup": "invite",
+    "questionnaire": true,
+    "previewModeration": "manual"
+  },
+  "billing": {
+    "gateway": "robokassa",
+    "currency": "EUR",
+    "mode": "fake",
+    "creditsPerUnit": 100,
+    "fiscal": "none"
+  },
+  "plans": [
+    {
+      "id": "start",
+      "name": "Start",
+      "price": 25,
+      "period": "month",
+      "credits": 2500,
+      "limits": {
+        "cells": 1,
+        "projects": 5,
+        "members": 1,
+        "sleepAfterMinutes": 30
+      }
+    },
+    {
+      "id": "pro",
+      "name": "Pro",
+      "price": 60,
+      "period": "month",
+      "credits": 6000,
+      "limits": {
+        "cells": 1,
+        "projects": 20,
+        "members": 3,
+        "sleepAfterMinutes": 60
+      }
+    }
+  ],
+  "creditPacks": [
+    {
+      "id": "c1000",
+      "price": 10,
+      "credits": 1000
+    }
+  ],
+  "branding": {
+    "name": "VibeBuildy EU (example)",
+    "appDomain": "app.example.com",
+    "previewDomain": "preview.localhost"
+  },
+  "legal": {
+    "operatorName": "Test operator",
+    "operatorContact": "operator@example.com",
+    "offer": "terms-eu-v1",
+    "privacy": "privacy-eu-v1",
+    "cookies": "cookies-eu-v1",
+    "dpa": "dpa-eu-v1"
+  }
+}
