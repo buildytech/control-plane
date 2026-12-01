@@ -131,7 +131,18 @@ func TestLoopGuard(t *testing.T) {
 		t.Fatalf("loop: %d", res.StatusCode)
 	}
 	other := `{"role":"assistant","tool_calls":[{"id":"y","type":"function","function":{"name":"read","arguments":"{}"}}]},{"role":"tool","tool_call_id":"y","content":"ok"}`
-	if res := post(t, s.URL+"/gw/p/v1/chat/completions", "good", `{"model":"m","messages":[`+msgs+","+other+`]}`); res.StatusCode != 200 || calls != 1 {
+	alt := `{"role":"user","content":"go"}`
+	for i := 0; i < 8; i++ {
+		alt += "," + turn + "," + other
+	}
+	if res := post(t, s.URL+"/gw/p/v1/chat/completions", "good", `{"model":"m","messages":[`+alt+`]}`); res.StatusCode != http.StatusConflict {
+		t.Fatalf("alternating loop: %d", res.StatusCode)
+	}
+	mixed := `{"role":"user","content":"go"}`
+	for i := 0; i < 5; i++ {
+		mixed += "," + turn + "," + other
+	}
+	if res := post(t, s.URL+"/gw/p/v1/chat/completions", "good", `{"model":"m","messages":[`+mixed+`]}`); res.StatusCode != 200 || calls != 1 {
 		t.Fatalf("not a loop: %d calls %d", res.StatusCode, calls)
 	}
 }

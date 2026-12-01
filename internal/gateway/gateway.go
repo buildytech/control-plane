@@ -114,9 +114,13 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		jsonErr(w, http.StatusBadRequest, "not JSON")
 		return
 	}
-	if n := repeatedToolCalls(req); n >= loopLimit {
+	if n, turns := repeatedToolCalls(req); n >= loopLimit || turns >= maxTurns {
 		g.Meter.Record(ws, Usage{Provider: pid, Status: http.StatusConflict})
-		jsonErr(w, http.StatusConflict, "agent loop stopped: the same tool call was repeated "+strconv.Itoa(n)+" times in a row; rephrase the task")
+		msg := "agent loop stopped: the same tool call " + strconv.Itoa(n) + " times in the last " + strconv.Itoa(loopWindow) + " steps; rephrase the task"
+		if turns >= maxTurns {
+			msg = "agent run stopped after " + strconv.Itoa(turns) + " tool steps; split the task"
+		}
+		jsonErr(w, http.StatusConflict, msg)
 		return
 	}
 	model, _ := req["model"].(string)
@@ -170,14 +174,21 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// loopLimit: a run whose last assistant turns all make the same tool call this many times is stopped (a model stuck
-// on an edit that changes nothing would otherwise spend credits until the run's own limits).
-const loopLimit = 8
+// loopLimit: a run is stopped when one tool call (same name and arguments) fills loopLimit of its latest loopWindow
+// assistant turns: a model stuck on an edit that changes nothing, alone or alternating with another call, would
+// otherwise spend credits until the run's own limits. maxTurns caps a run's tool-call turns outright.
+const (
+	loopLimit  = 8
+	loopWindow = 16
+	maxTurns   = 150
+)
 
-// repeatedToolCalls counts how many of the latest assistant messages repeat the last one's tool calls exactly.
-func repeatedToolCalls(req map[string]any) int {
+// repeatedToolCalls is the count of the most frequent tool-call signature among the latest loopWindow assistant
+// turns; turns is the run's total number of tool-call turns.
+func repeatedToolCalls(req map[string]any) (top, turns int) {
 	msgs, _ := req["messages"].([]any)
-	last, n := "", 0
+	seen := map[string]int{}
+	window := 0
 	for i := len(msgs) - 1; i >= 0; i-- {
 		m, _ := msgs[i].(map[string]any)
 		if m["role"] != "assistant" {
@@ -185,22 +196,23 @@ func repeatedToolCalls(req map[string]any) int {
 		}
 		tc, ok := m["tool_calls"].([]any)
 		if !ok || len(tc) == 0 {
-			break
+			continue
 		}
+		turns++
+		if window >= loopWindow {
+			continue
+		}
+		window++
 		var sig strings.Builder
 		for _, c := range tc {
 			cm, _ := c.(map[string]any)
 			f, _ := cm["function"].(map[string]any)
 			fmt.Fprintf(&sig, "%v|%v;", f["name"], f["arguments"])
 		}
-		if n == 0 {
-			last = sig.String()
-		} else if sig.String() != last {
-			break
-		}
-		n++
+		seen[sig.String()]++
+		top = max(top, seen[sig.String()])
 	}
-	return n
+	return top, turns
 }
 
 func knownModel(p *edition.Provider, model string) bool {
