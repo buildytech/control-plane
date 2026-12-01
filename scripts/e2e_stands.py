@@ -74,13 +74,41 @@ def agent_build(stand, s, proj, model, prompt):
     r = s.post(D + base + "/sessions", json={}, headers={"Origin": D}, timeout=60)
     sid = r.json()["session"]["id"]
     t0 = time.time()
-    r = s.post(D + base + f"/sessions/{sid}/messages", json={"text": prompt, "modelId": model}, headers={"Origin": D}, timeout=900)
-    o = r.json() if r.headers.get("content-type", "").startswith("application/json") else {}
-    ok = r.status_code == 200 and o.get("filesChanged", 0) >= 1
-    check(f"{stand}: Pi run builds the site ({model})", ok, f"HTTP {r.status_code} status {o.get('status')} toolCalls {o.get('toolCalls')} filesChanged {o.get('filesChanged')} {time.time()-t0:.0f}s; error {o.get('error') or ''}"[:400])
+    # The run is synchronous on the seam; a tunnel may drop a long request, so the request runs in a thread and the
+    # session status is polled (as the Studio does with its event stream).
+    import threading
+    box = {}
+    def send():
+        try:
+            rr = s.post(D + base + f"/sessions/{sid}/messages", json={"text": prompt, "modelId": model}, headers={"Origin": D}, timeout=1200)
+            box["r"] = rr
+        except Exception as e:
+            box["e"] = repr(e)
+    th = threading.Thread(target=send, daemon=True)
+    th.start()
+    status = "?"
+    while time.time() - t0 < 1200:
+        th.join(5)
+        if "r" in box:
+            break
+        try:
+            ls = s.get(D + base + "/sessions", timeout=30).json().get("sessions", [])
+            status = next((x["status"] for x in ls if x["id"] == sid), "?")
+            if time.time() - t0 > 20 and status in ("idle", "error"):
+                break
+        except Exception:
+            pass
+    o = {}
+    if "r" in box and box["r"].headers.get("content-type", "").startswith("application/json"):
+        o = box["r"].json()
+        status = o.get("status", status)
+    msgs = s.get(D + base + f"/sessions/{sid}/messages", timeout=30).json().get("messages", [])
+    last = next((m for m in reversed(msgs) if m.get("role") == "assistant"), {})
+    ok = status == "idle" and (o.get("filesChanged", 1) >= 1)
+    check(f"{stand}: Pi run builds the site ({model})", ok, f"status {status} toolCalls {o.get('toolCalls')} filesChanged {o.get('filesChanged')} {time.time()-t0:.0f}s; {('error ' + str(o.get('error'))) if o.get('error') else ''} {str(last.get('content'))[:160] if not ok else ''}"[:400])
     return ok
 
-def publish(stand, s, cp_id, label):
+def publish(stand, s, cp_id, label, expect=""):
     r = post(s, f"/_cp/projects/{cp_id}/publish", {}, timeout=600)
     m = re.search(r"Published at (/p/[a-z0-9-]+/)", msg_of(r))
     if not check(f"{stand}: publish {label}", m, msg_of(r)[:300]):
@@ -88,6 +116,10 @@ def publish(stand, s, cp_id, label):
     url = D + m.group(1)
     p = requests.get(url, headers={"User-Agent": "bui8-e2e/1.0"}, timeout=30)
     check(f"{stand}: published site serves", p.status_code == 200 and "<html" in p.text.lower(), f"{url} HTTP {p.status_code}")
+    if expect:
+        js = re.findall(r'src="([^"]+\.js)"', p.text)
+        body = "".join(requests.get(D + j if j.startswith("/") else url + j, timeout=30).text for j in js)
+        check(f"{stand}: published site has the agent's content", expect.lower() in body.lower(), f"looked for {expect!r}")
     return url
 
 def usage(stand, s):
@@ -129,7 +161,7 @@ def run_ru():
     rows = re.findall(r"<tr><td>([^<]+)</td><td>([a-z]+)</td>.*?action=\"/_cp/projects/([a-z0-9]+)/publish\"", r.text, re.S)
     for name, tmpl, cid in rows:
         if tmpl in ("svelte", "react"):
-            publish(st, s, cid, f"{name} ({tmpl})")
+            publish(st, s, cid, f"{name} ({tmpl})", "Kofe na Ugle" if tmpl == "svelte" else "")
         if tmpl == "templ":
             r2 = post(s, f"/_cp/projects/{cid}/publish", {})
             check("ru: templ publish refused with a reason", "Go templ" in msg_of(r2), msg_of(r2)[:120])
@@ -175,7 +207,7 @@ def run_eu():
     rows = re.findall(r"<tr><td>([^<]+)</td><td>([a-z]+)</td>.*?action=\"/_cp/projects/([a-z0-9]+)/publish\"", r.text, re.S)
     for name, tmpl, cid in rows:
         if tmpl == "react":
-            publish(st, s, cid, f"{name} ({tmpl})")
+            publish(st, s, cid, f"{name} ({tmpl})", "Lena Vogel")
 
 def run_private():
     st = "private"
