@@ -10,6 +10,9 @@
 //	control-plane edge --listen A --stand name=label@addr[/home] ...  several stands behind one public test host
 //	control-plane license keygen|issue|verify  signed license files (ADR 0004)
 //	control-plane edition check [--license F] F | edition migrate [--write] F  compatibility table with hints; schema upgrades
+//	control-plane deploy [flags]        deploy over SSH from a Git checkout (CI): verify, upload, snapshot, restart, health, rollback
+//	control-plane update check --current vX.Y.Z [--channel stable|edge]  is there a newer release
+//	control-plane health --url U        wait until the control plane is healthy
 //	control-plane version
 //
 // Environment of serve: CP_EDITION (edition.json, required), CP_HTTP (127.0.0.1:8090), CP_DATA (./cp-data),
@@ -38,6 +41,7 @@ import (
 	"github.com/pocketbase/pocketbase/core"
 
 	"github.com/buildytech/control-plane/internal/cells"
+	"github.com/buildytech/control-plane/internal/deploy"
 	"github.com/buildytech/control-plane/internal/edge"
 	"github.com/buildytech/control-plane/internal/edition"
 	"github.com/buildytech/control-plane/internal/install"
@@ -83,10 +87,16 @@ func main() {
 		err = licenseCmd(args)
 	case "edition":
 		err = editionCmd(args)
+	case "deploy":
+		err = deploy.Main(args, os.Stdout)
+	case "update":
+		err = deploy.UpdateMain(args, os.Stdout)
+	case "health":
+		err = deploy.HealthMain(args, os.Stdout)
 	case "version", "--version":
 		fmt.Println("control-plane", version)
 	default:
-		err = fmt.Errorf("unknown command %q (serve, install, invite, approve, grant, edge, license, edition, version)", cmd)
+		err = fmt.Errorf("unknown command %q (serve, install, invite, approve, grant, admin, edge, license, edition, deploy, update, health, version)", cmd)
 	}
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "control-plane:", err)
