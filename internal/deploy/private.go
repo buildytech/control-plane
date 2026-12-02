@@ -416,7 +416,7 @@ swap)
   mv "$D/incoming/vibechat-server.env" "$D/vibechat-server.env"
   chmod 644 "$D/edition.json"
   chmod 600 "$D/vibechat-server.env"
-  if [ -f "$D/incoming/license.json" ]; then mv "$D/incoming/license.json" "$D/license.json"; fi
+  if [ -f "$D/incoming/license.json" ]; then mv "$D/incoming/license.json" "$D/license.json"; chmod 644 "$D/license.json"; fi
   "$D/bin/control-plane" install --edition "$D/edition.json" --prefix "$D" --env-file "$D/vibechat-server.env" --data-dir "$DATA" --apply --run-as vibechat
   mkdir -p "$DROPIN"
   {

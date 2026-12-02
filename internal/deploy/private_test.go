@@ -2,6 +2,7 @@ package deploy
 
 import (
 	"bytes"
+	"crypto/ed25519"
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
@@ -15,6 +16,7 @@ import (
 
 	"github.com/buildytech/control-plane/internal/edition"
 	"github.com/buildytech/control-plane/internal/install"
+	"github.com/buildytech/control-plane/internal/license"
 )
 
 // The "server" of these tests is a folder: the commands the private script runs as root (sudo, apt-get, dpkg-deb,
@@ -395,4 +397,45 @@ func mustEdition(t *testing.T, path string) *edition.Edition {
 		t.Fatal(err)
 	}
 	return ed
+}
+
+func TestPrivateLicenseIsCheckedAndKept(t *testing.T) {
+	r := newPrivateRig(t, "../../examples/private-browser.edition.json")
+	pub, priv, err := license.Keygen()
+	if err != nil {
+		t.Fatal(err)
+	}
+	issue := func(tier, host string) string {
+		p, err := license.Defaults(tier, host, time.Now(), 365, "T-1")
+		if err != nil {
+			t.Fatal(err)
+		}
+		raw, err := license.Issue(priv, "TEST-x", p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		f := filepath.Join(t.TempDir(), "license.json")
+		_ = os.WriteFile(f, raw, 0o600)
+		return f
+	}
+	o := r.base
+	o.LicenseKeys = map[string]ed25519.PublicKey{"TEST-x": pub}
+	o.From = r.release("1")
+	o.DryRun = true
+	o.License = issue("regular", "other.example.org")
+	if err := Run(o); err == nil || !strings.Contains(err.Error(), "appDomain") {
+		t.Fatalf("a license for another host: %v", err)
+	}
+	o.License = issue("regular", "app.example.com")
+	o.DryRun = false
+	if err := Run(o); err != nil {
+		t.Fatalf("%v\n%s", err, r.log.String())
+	}
+	st, err := os.Stat(filepath.Join(r.srv, "license.json"))
+	if err != nil || st.Mode().Perm() != 0o644 {
+		t.Fatalf("license.json on the server: %v %v", st, err)
+	}
+	if !strings.Contains(r.log.String(), "license: regular for app.example.com") {
+		t.Fatal(r.log.String())
+	}
 }
