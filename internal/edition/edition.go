@@ -135,8 +135,9 @@ type Edition struct {
 }
 
 // CursorSDKKeyEnv is the environment variable the cursor-sdk-bridge process receives the owner's Cursor API key as
-// (buildytech/vibechat-desktop, server/internal/bridge/process.go). The running vibechat-server stores the same key in
-// secrets/cursor-key (0600); this is the name install and deploy write into the env file.
+// (buildytech/vibechat-desktop, server/internal/bridge/process.go). The running vibechat-server keeps the key only in
+// secrets/cursor-key (0600) and does not read this variable; the name is what an operator puts in the server env file,
+// and `control-plane install --apply` moves it from there into that file with `vibechat-server set-key`.
 const CursorSDKKeyEnv = "CURSOR_API_KEY"
 
 // CursorSdk is the cursorSdk block of edition.json (ADR 0004, private profiles with the Cursor SDK).

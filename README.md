@@ -59,6 +59,15 @@ export VIBECHAT_CLOUDRU_KEY=...   # the provider keys named by the edition's key
 A production install: `sh install.sh --edition ./edition.json` (downloads the release binary, checks its sha256, writes
 `/opt/vibebuildy/{edition.json,control-plane.env,control-plane.service}`).
 
+Private editions (private-server, private-browser) run `vibechat-server` alone, with no control plane. For them
+`install.sh` also installs the `vibechat-server` package (Debian 13, amd64; the `.deb` carries the `cursor-sdk-bridge` and
+the sandbox helper next to the binary) and runs `control-plane install --apply`: it applies the edition
+(`vibechat-server edition apply`: every runtime of the edition plus the default) and moves the Cursor key out of the
+server env file: a `CURSOR_API_KEY=` value in `PREFIX/vibechat-server.env` (or in the job's environment) is stored into the
+server's secrets file with `vibechat-server set-key` (over stdin; never in argv, logs or output) and removed from the env
+file. The running server does not read `CURSOR_API_KEY` from its environment. The owner picks the agents in Studio
+Settings > Agents.
+
 Routes on the public host: `/_cp/` account UI, `/_cp/hooks/<gateway>` payment webhooks, `/_cp/healthz`, `/p/<slug>/`
 published sites, everything else proxied to the signed-in user's own cell. `/gw/`, the PocketBase admin `/_/` and
 `/api/` answer only on the machine itself.

@@ -22,6 +22,11 @@ func Main(args []string, out io.Writer) error {
 	prefix := fs.String("prefix", "/opt/vibebuildy", "install folder (edition, env file, data)")
 	driver := fs.String("driver", "incus", "cell driver: incus (production) or process (one box, tests)")
 	bin := fs.String("bin", "/usr/local/bin", "where control-plane and vibechat-server are installed")
+	apply := fs.Bool("apply", false, "private editions: run vibechat-server edition apply and store the Cursor key (vibechat-server set-key)")
+	serverBin := fs.String("server-bin", "vibechat-server", "private editions: the vibechat-server executable")
+	dataDir := fs.String("data-dir", "", "private editions: the vibechat-server data folder (default: the server's own)")
+	runAs := fs.String("run-as", "", "private editions: run the server commands as this user (root installs: vibechat)")
+	srvEnv := fs.String("env-file", "", "private editions: the server env file holding the Cursor key (default <prefix>/vibechat-server.env)")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -33,14 +38,8 @@ func Main(args []string, out io.Writer) error {
 		return err
 	}
 	if !ed.SaaS() {
-		fmt.Fprintf(out, "edition %s is %s: no control plane needed.\nOn the server: vibechat-server edition apply %s\n", ed.Edition, ed.Profile, *edf)
-		if ed.Profile == "private-browser" {
-			fmt.Fprintln(out, "Then run vibechat-server serve --allowed-host <your domain> --browser-login behind your TLS reverse proxy.")
-		}
-		if ed.HasRuntime("cursor-sdk") {
-			fmt.Fprintf(out, "Set the Cursor key with vibechat-server set-key (or Studio Settings, Models and keys). The agent process receives it as %s.\n", edition.CursorSDKKeyEnv)
-		}
-		return nil
+		return Private(PrivateOptions{Edition: ed, EditionFile: *edf, Prefix: *prefix, ServerBin: *serverBin, DataDir: *dataDir,
+			EnvFile: *srvEnv, RunAs: *runAs, Apply: *apply, Out: out})
 	}
 	if *driver != "incus" && *driver != "process" {
 		return errors.New("--driver: incus or process")
