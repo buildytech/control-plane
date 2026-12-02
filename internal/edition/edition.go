@@ -131,6 +131,17 @@ type Edition struct {
 	Legal         *Legal       `json:"legal,omitempty"`
 	License       string       `json:"license,omitempty"`  // regular | extended: the tier the edition is assembled for
 	Security      string       `json:"security,omitempty"` // basic (default) | hardware | max
+	CursorSdk     *CursorSdk   `json:"cursorSdk,omitempty"`
+}
+
+// CursorSDKKeyEnv is the environment variable the cursor-sdk-bridge process receives the owner's Cursor API key as
+// (buildytech/vibechat-desktop, server/internal/bridge/process.go). The running vibechat-server stores the same key in
+// secrets/cursor-key (0600); this is the name install and deploy write into the env file.
+const CursorSDKKeyEnv = "CURSOR_API_KEY"
+
+// CursorSdk is the cursorSdk block of edition.json (ADR 0004, private profiles with the Cursor SDK).
+type CursorSdk struct {
+	KeyEnv string `json:"keyEnv"`
 }
 
 // SecurityLevel returns the security level, basic when unset.
@@ -139,6 +150,28 @@ func (e *Edition) SecurityLevel() string {
 		return "basic"
 	}
 	return e.Security
+}
+
+// CursorSDKKey is the env name of the Cursor key: the edition's cursorSdk.keyEnv, or CursorSDKKeyEnv when the
+// runtime is present and the field is omitted (older files). Empty when cursor-sdk is not a runtime.
+func (e *Edition) CursorSDKKey() string {
+	if !e.HasRuntime("cursor-sdk") {
+		return ""
+	}
+	if e.CursorSdk != nil && e.CursorSdk.KeyEnv != "" {
+		return e.CursorSdk.KeyEnv
+	}
+	return CursorSDKKeyEnv
+}
+
+// HasRuntime reports whether r is in runtimes.
+func (e *Edition) HasRuntime(r string) bool {
+	for _, x := range e.Runtimes {
+		if x == r {
+			return true
+		}
+	}
+	return false
 }
 
 // SaaS reports whether the profile runs a control plane.

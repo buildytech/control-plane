@@ -147,3 +147,63 @@ func TestMigrate(t *testing.T) {
 		t.Fatalf("future: %v", err)
 	}
 }
+
+func TestCursorOnlyAllowsEmptyProviders(t *testing.T) {
+	m := example(t, "private-browser")
+	m["runtimes"] = []any{"cursor-sdk"}
+	m["providers"] = []any{}
+	m["cursorSdk"] = map[string]any{"keyEnv": "CURSOR_API_KEY"}
+	raw, _ := json.Marshal(m)
+	e, err := Parse(raw)
+	if err != nil {
+		t.Fatalf("cursor-only: %v", err)
+	}
+	if !e.HasRuntime("cursor-sdk") || e.HasRuntime("pi") || len(e.Providers) != 0 || e.CursorSDKKey() != CursorSDKKeyEnv {
+		t.Fatalf("cursor-only shape: %+v", e)
+	}
+}
+
+func TestPiOnlyHasNoCursorSdk(t *testing.T) {
+	m := example(t, "private-browser")
+	m["runtimes"] = []any{"pi"}
+	delete(m, "cursorSdk")
+	raw, _ := json.Marshal(m)
+	e, err := Parse(raw)
+	if err != nil {
+		t.Fatalf("pi-only: %v", err)
+	}
+	if e.HasRuntime("cursor-sdk") || e.CursorSDKKey() != "" || e.CursorSdk != nil {
+		t.Fatalf("pi-only still has cursor: %+v", e)
+	}
+}
+
+func TestCursorSdkRequiredAndExactName(t *testing.T) {
+	m := example(t, "private-browser")
+	delete(m, "cursorSdk")
+	raw, _ := json.Marshal(m)
+	if _, err := Parse(raw); err == nil {
+		t.Fatal("cursor-sdk without cursorSdk accepted")
+	}
+	m["cursorSdk"] = map[string]any{"keyEnv": "VIBECHAT_CURSOR_KEY"}
+	raw, _ = json.Marshal(m)
+	if _, err := Parse(raw); err == nil {
+		t.Fatal("wrong keyEnv accepted")
+	}
+	m["runtimes"] = []any{"pi"}
+	m["cursorSdk"] = map[string]any{"keyEnv": "CURSOR_API_KEY"}
+	raw, _ = json.Marshal(m)
+	if _, err := Parse(raw); err == nil {
+		t.Fatal("cursorSdk without the runtime accepted")
+	}
+}
+
+func TestBothRuntimes(t *testing.T) {
+	m := example(t, "private-browser")
+	m["runtimes"] = []any{"pi", "cursor-sdk"}
+	m["cursorSdk"] = map[string]any{"keyEnv": "CURSOR_API_KEY"}
+	raw, _ := json.Marshal(m)
+	e, err := Parse(raw)
+	if err != nil || !e.HasRuntime("pi") || !e.HasRuntime("cursor-sdk") {
+		t.Fatalf("both: %v %+v", err, e)
+	}
+}

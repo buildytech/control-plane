@@ -37,6 +37,9 @@ func Main(args []string, out io.Writer) error {
 		if ed.Profile == "private-browser" {
 			fmt.Fprintln(out, "Then run vibechat-server serve --allowed-host <your domain> --browser-login behind your TLS reverse proxy.")
 		}
+		if ed.HasRuntime("cursor-sdk") {
+			fmt.Fprintf(out, "Set the Cursor key with vibechat-server set-key (or Studio Settings, Models and keys). The agent process receives it as %s.\n", edition.CursorSDKKeyEnv)
+		}
 		return nil
 	}
 	if *driver != "incus" && *driver != "process" {
@@ -89,6 +92,9 @@ func EnvFile(ed *edition.Edition, prefix, driver, bin string) string {
 			fmt.Fprintf(&b, "%s=\n", p.KeyEnv)
 		}
 	}
+	if k := ed.CursorSDKKey(); k != "" {
+		fmt.Fprintf(&b, "\n# Cursor SDK (the cursor-sdk-bridge process receives the key as %s)\n%s=\n", k, k)
+	}
 	if ed.Billing != nil {
 		fmt.Fprintf(&b, "\n# payments: %s, mode %s\n", ed.Billing.Gateway, ed.Billing.Mode)
 		switch ed.Billing.Gateway {
@@ -117,6 +123,7 @@ func SecretNames(ed *edition.Edition) []string {
 	for _, p := range ed.Providers {
 		add(p.KeyEnv)
 	}
+	add(ed.CursorSDKKey())
 	if ed.Billing != nil {
 		switch ed.Billing.Gateway {
 		case "yookassa":

@@ -39,5 +39,9 @@
     "name": "VibeChat",
     "appDomain": "app.example.com",
     "previewDomain": "preview.localhost"
-  }
+  },
+  "cursorSdk": {
+    "keyEnv": "CURSOR_API_KEY"
+  },
+  "license": "regular"
 }

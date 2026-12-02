@@ -28,7 +28,7 @@ health and rolls back on failure. Daily operations (users, credits, moderation) 
 | `VPS_KNOWN_HOSTS` | recommended | The server's line from `ssh-keyscan <host>`: pins the server key (else accepted on first use). |
 | `LICENSE_FILE` | recommended | The content of your `license.json`. Without a valid license the server runs in base mode (one user). |
 | `SECRETS_AGE` | optional | An env file encrypted with `age -r <server recipient> -a` (ASCII armor), decrypted on the server with `/etc/vibebuildy/age.key`. Preferred over raw secrets. |
-| raw secret names | if no `SECRETS_AGE` | Named by your edition: every `providers[].keyEnv` (for example `VIBECHAT_CLOUDRU_KEY`, `VIBECHAT_YANDEX_KEY`), the payment keys (`CP_YOOKASSA_SHOP_ID`, `CP_YOOKASSA_SECRET_KEY` or `CP_ROBOKASSA_LOGIN`, `CP_ROBOKASSA_PASSWORD1`, `CP_ROBOKASSA_PASSWORD2`) and `CP_MASTER_KEY` (`openssl rand -base64 32`; encrypts login provider secrets in the database). A keyEnv that is not listed in `deploy.yml` yet needs one more `env:` line there. |
+| raw secret names | if no `SECRETS_AGE` | Named by your edition: every `providers[].keyEnv` (for example `VIBECHAT_CLOUDRU_KEY`, `VIBECHAT_YANDEX_KEY`), the payment keys (`CP_YOOKASSA_SHOP_ID`, `CP_YOOKASSA_SECRET_KEY` or `CP_ROBOKASSA_LOGIN`, `CP_ROBOKASSA_PASSWORD1`, `CP_ROBOKASSA_PASSWORD2`) `CURSOR_API_KEY` (only if the edition includes the Cursor SDK; SaaS editions do not) and `CP_MASTER_KEY` (`openssl rand -base64 32`; encrypts login provider secrets in the database). A keyEnv that is not listed in `deploy.yml` yet needs one more `env:` line there. |
 
 Deploy writes the secrets to `/opt/vibebuildy/control-plane.env` (mode 0600) through SSH stdin; they never appear in
 the logs or in a command line.

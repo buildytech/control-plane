@@ -359,6 +359,20 @@
       ],
       "default": "basic",
       "description": "basic = password + TOTP for critical actions; hardware = FIDO2 and signed edition commits; max = two hardware keys + TPM (ADR 0004)."
+    },
+    "cursorSdk": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "keyEnv"
+      ],
+      "description": "The owner's Cursor SDK key (private profiles only). The cursor-sdk-bridge process receives it as CURSOR_API_KEY (buildytech/vibechat-desktop, server/internal/bridge/process.go). On a running private server the same key is stored in secrets/cursor-key (0600), set in Studio Settings or with vibechat-server set-key.",
+      "properties": {
+        "keyEnv": {
+          "const": "CURSOR_API_KEY",
+          "description": "Environment variable name for the Cursor API key. This is the name the cursor-sdk-bridge process uses."
+        }
+      }
     }
   },
   "$defs": {
@@ -620,6 +634,25 @@
             "minItems": 1
           }
         }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "runtimes": {
+            "contains": {
+              "const": "cursor-sdk"
+            }
+          }
+        },
+        "required": [
+          "runtimes"
+        ]
+      },
+      "then": {
+        "required": [
+          "cursorSdk"
+        ]
       }
     }
   ]

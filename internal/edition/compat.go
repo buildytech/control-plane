@@ -137,6 +137,35 @@ var rules = []rule{
 		}
 		return false, "", ""
 	}},
+
+	{"cursor-sdk-keyenv", false, func(e *Edition, l *LicenseFacts) (bool, string, string) {
+		if !e.HasRuntime("cursor-sdk") {
+			return false, "", ""
+		}
+		if e.CursorSdk == nil || e.CursorSdk.KeyEnv == "" {
+			return true, "runtimes include cursor-sdk, but cursorSdk.keyEnv is missing",
+				"add \"cursorSdk\": { \"keyEnv\": \"CURSOR_API_KEY\" } (the name the cursor-sdk-bridge process uses)"
+		}
+		if e.CursorSdk.KeyEnv != CursorSDKKeyEnv {
+			return true, fmt.Sprintf("cursorSdk.keyEnv %q is not %s (the name the cursor-sdk-bridge process uses)", e.CursorSdk.KeyEnv, CursorSDKKeyEnv),
+				"set cursorSdk.keyEnv to CURSOR_API_KEY"
+		}
+		return false, "", ""
+	}},
+	{"cursor-sdk-unused", false, func(e *Edition, l *LicenseFacts) (bool, string, string) {
+		if e.CursorSdk == nil || e.HasRuntime("cursor-sdk") {
+			return false, "", ""
+		}
+		return true, "cursorSdk is set, but runtimes do not include cursor-sdk",
+			"add cursor-sdk to runtimes (private profiles only), or remove the cursorSdk block"
+	}},
+	{"pi-needs-providers", false, func(e *Edition, l *LicenseFacts) (bool, string, string) {
+		if !e.HasRuntime("pi") || len(e.Providers) > 0 {
+			return false, "", ""
+		}
+		return true, "runtimes include pi, but providers is empty (Pi agents need a model provider)",
+			"add at least one provider, or choose Cursor SDK only (private profiles)"
+	}},
 }
 
 // Check runs the compatibility table. l is nil when there is no verified license file.

@@ -49,6 +49,7 @@ jobs:
           VIBECHAT_RUCOMPAT_KEY: ${{ secrets.VIBECHAT_RUCOMPAT_KEY }}
           VIBECHAT_OPENROUTER_KEY: ${{ secrets.VIBECHAT_OPENROUTER_KEY }}
           VIBECHAT_XAI_KEY: ${{ secrets.VIBECHAT_XAI_KEY }}
+          CURSOR_API_KEY: ${{ secrets.CURSOR_API_KEY }}
           CP_YOOKASSA_SHOP_ID: ${{ secrets.CP_YOOKASSA_SHOP_ID }}
           CP_YOOKASSA_SECRET_KEY: ${{ secrets.CP_YOOKASSA_SECRET_KEY }}
           CP_ROBOKASSA_LOGIN: ${{ secrets.CP_ROBOKASSA_LOGIN }}
