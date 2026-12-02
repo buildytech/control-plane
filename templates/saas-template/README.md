@@ -49,7 +49,7 @@ deploy user run `sudo systemctl stop|start control-plane` without a password.
 | `SSH_KEY` | yes | Private SSH key of that user (a deploy key used only here). |
 | `VPS_KNOWN_HOSTS` | recommended | The server's line from `ssh-keyscan <host>`: pins the server key (else accepted on first use). |
 | `LICENSE_FILE` | recommended | The content of your `license.json` (its host must be the edition's `appDomain`). Without a valid license the server runs in base mode. |
-| each `providers[].keyEnv` | when `pi` is a runtime | For example `VIBECHAT_OPENROUTER_KEY`, `VIBECHAT_XAI_KEY`, `VIBECHAT_CLOUDRU_KEY`, `VIBECHAT_YANDEX_KEY`. A provider without its key stays off. Any name works: every repository Secret is passed to the deploy, which takes the ones the edition names. |
+| each `providers[].keyEnv` | when `pi` is a runtime | For example `VIBECHAT_OPENROUTER_KEY`, `VIBECHAT_XAI_KEY`, `VIBECHAT_CLOUDRU_KEY`, `VIBECHAT_YANDEX_KEY`. A provider without its key stays off. The ones above are already wired in `deploy.yml`; a keyEnv with another name needs one more `env:` line there. |
 | `CURSOR_API_KEY` | private editions with `cursor-sdk` | Your Cursor API key. The deploy stores it in the server's secrets file (`secrets/cursor-key`, mode 0600) and removes it from the env file. Optional: leave it unset and paste the key in Studio, Settings, Models and keys; when the Secret is set, every deploy stores it again. SaaS editions cannot use the Cursor SDK. |
 | `CP_YOOKASSA_SHOP_ID`, `CP_YOOKASSA_SECRET_KEY` or `CP_ROBOKASSA_LOGIN`, `CP_ROBOKASSA_PASSWORD1`, `CP_ROBOKASSA_PASSWORD2` | SaaS with live billing | Payment gateway keys. |
 | `CP_MASTER_KEY` | SaaS | `openssl rand -base64 32`; encrypts login provider secrets in the database. |
@@ -100,4 +100,4 @@ must be signed commits), `max` (two hardware keys + TPM). With `hardware` or `ma
 
 The workflow is thin on purpose: on another forge (GitVerse, GitLab, Forgejo) install the binary the same way and run
 `control-plane deploy` with the same variables. Secrets are environment variables (or one JSON object in
-`DEPLOY_SECRETS_JSON`); the SSH key and `known_hosts` are files passed with `--ssh-key` and `--known-hosts`.
+`DEPLOY_SECRETS_JSON`, which another forge can build from its own secret store); the SSH key and `known_hosts` are files passed with `--ssh-key` and `--known-hosts`.
