@@ -1,24 +1,11 @@
 package edition
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"os"
 	"path/filepath"
 	"testing"
 )
-
-func TestVendoredSchemaMatchesPin(t *testing.T) {
-	src, raw := SchemaSource()
-	sum := sha256.Sum256(raw)
-	if got := hex.EncodeToString(sum[:]); got != src.SHA256 {
-		t.Fatalf("schema/edition.schema.json sha256 %s, SOURCE.json pins %s: run scripts/sync-schema.sh", got, src.SHA256)
-	}
-	if src.Repo != "buildytech/configurator" || len(src.Commit) != 40 {
-		t.Fatalf("bad SOURCE.json: %+v", src)
-	}
-}
 
 func TestExamplesAreValid(t *testing.T) {
 	files, _ := filepath.Glob("../../examples/*.edition.json")

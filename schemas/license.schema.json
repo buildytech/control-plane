@@ -1,0 +1,35 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/buildytech/control-plane/schemas/license.schema.json",
+  "title": "VibeChat license file (license.json), schemaVersion 1",
+  "description": "An Ed25519 signature over the exact bytes of payload (a JSON text). No personal data: licensee is a purchase id (ADR 0004 in buildytech/vibechat-desktop).",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["payload", "keyId", "signature"],
+  "properties": {
+    "payload": {"type": "string", "minLength": 2, "description": "The JSON text of the payload object below, signed byte for byte."},
+    "keyId": {"type": "string", "pattern": "^[A-Za-z0-9._-]{1,64}$"},
+    "signature": {"type": "string", "pattern": "^[A-Za-z0-9+/]{86}==$", "description": "base64 Ed25519 signature (64 bytes)."}
+  },
+  "$defs": {
+    "payload": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["schemaVersion", "tier", "host", "issuedAt", "updatesUntil", "licensee", "features", "maxUsers", "cursorSdk"],
+      "properties": {
+        "schemaVersion": {"const": 1},
+        "tier": {"enum": ["regular", "extended"]},
+        "host": {"type": "string", "pattern": "^(\\*|[a-z0-9.-]{1,253})$", "description": "The edition's branding.appDomain, or * for private installs without a domain."},
+        "issuedAt": {"type": "string", "format": "date-time"},
+        "updatesUntil": {"type": "string", "format": "date-time"},
+        "licensee": {"type": "string", "pattern": "^[A-Za-z0-9._:-]{1,80}$", "description": "Purchase id only, never a name or an email."},
+        "features": {"type": "array", "uniqueItems": true, "items": {"enum": ["updates", "support", "content-channel"]}},
+        "maxUsers": {"type": "integer", "minimum": 0, "description": "0 = unlimited."},
+        "cursorSdk": {"enum": ["owner", "byok", "none"]}
+      },
+      "allOf": [
+        {"if": {"properties": {"tier": {"const": "regular"}}}, "then": {"properties": {"maxUsers": {"const": 1}, "cursorSdk": {"enum": ["owner", "none"]}}}}
+      ]
+    }
+  }
+}

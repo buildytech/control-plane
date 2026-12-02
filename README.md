@@ -7,8 +7,9 @@ against the pilot [SLOs](https://github.com/buildytech/vibechat-desktop/blob/mai
 One client, many hosts: every workspace gets its own **cell**, an unchanged single-user `vibechat-server` (Studio,
 `/runtime/v1` seam, Pi agent, preview). The control plane only decides who may reach which cell, holds the money and
 the provider keys, and meters usage. Editions are described by an `edition.json` made in the
-[configurator](https://buildytech.github.io/configurator/) (schema vendored in `internal/edition/schema`, pinned by
-sha256 in `SOURCE.json`).
+[configurator](https://buildytech.github.io/configurator/). The JSON Schemas of `edition.json` and `license.json` are
+published here in [`schemas/`](schemas/) (the one source; the configurator vendors a pinned copy), and the rules a
+schema cannot express are one compatibility table, `internal/edition/compat.go` ([ADR 0004](https://github.com/buildytech/vibechat-desktop/blob/main/docs/adr/0004-licenses-security-deploy.md)).
 
 ```mermaid
 flowchart LR
@@ -26,7 +27,7 @@ flowchart LR
 
 | Part | Package | Notes |
 | --- | --- | --- |
-| Edition loader | `internal/edition` | JSON Schema of the configurator plus fail-closed rules (RU contour: Pi and RU providers only, data in RU, YooKassa in RUB; EU: Robokassa). |
+| Edition loader | `internal/edition`, `schemas/` | JSON Schema plus the compatibility table (profile x license tier, license host, RU contour, Cursor in SaaS; every rule has an id, an error and a hint), `security: basic|hardware|max`, `edition migrate`; fail-closed rules (RU contour: Pi and RU providers only, data in RU, YooKassa in RUB; EU: Robokassa). |
 | Sign-in | `internal/auth`, `internal/web` | `pocketbase` adapter (email and password, invite code, consent) and `oidc` adapter (any issuer in `auth.issuers[]`, client registered by RFC 7591 dynamic registration, PKCE, nonce). |
 | Moderation | `internal/web` | Invite-only sign-up, questionnaire, manual approval (`control-plane approve`), pre-approved invites. |
 | Workspaces, members, projects | `internal/web`, `internal/store` | Projects are created from the edition's templates inside the cell; plan limits (projects, members, sleep) from `plans[].limits`. |

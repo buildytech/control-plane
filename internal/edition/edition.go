@@ -1,24 +1,23 @@
-// Package edition loads and validates edition.json (ADR 0003 in buildytech/vibechat-desktop) against the one schema,
-// buildytech/configurator schema/edition.schema.json, vendored here at a pinned commit (schema/SOURCE.json).
+// Package edition loads and validates edition.json (ADR 0003 and ADR 0004 in buildytech/vibechat-desktop) against the
+// one schema, schemas/edition.schema.json in this repository (the configurator vendors a pinned copy), and the
+// compatibility table (compat.go).
 // The manifest holds parameters only: provider keys, payment secrets and passwords are environment variables.
 package edition
 
 import (
 	"bytes"
-	_ "embed"
 	"encoding/json"
 	"fmt"
 	"os"
 	"strings"
 
 	"github.com/santhosh-tekuri/jsonschema/v6"
+
+	"github.com/buildytech/control-plane/schemas"
 )
 
-//go:embed schema/edition.schema.json
-var schemaJSON []byte
-
-//go:embed schema/SOURCE.json
-var sourceJSON []byte
+// CurrentSchemaVersion is the edition.json schemaVersion this binary writes (edition migrate).
+const CurrentSchemaVersion = 1
 
 // Model is one model of a provider; Price is in credits per million tokens (nil: measurement mode, charged 0).
 type Model struct {
@@ -130,7 +129,16 @@ type Edition struct {
 	CreditPacks   []CreditPack `json:"creditPacks,omitempty"`
 	Branding      *Branding    `json:"branding,omitempty"`
 	Legal         *Legal       `json:"legal,omitempty"`
-	License       string       `json:"license,omitempty"`
+	License       string       `json:"license,omitempty"`  // regular | extended: the tier the edition is assembled for
+	Security      string       `json:"security,omitempty"` // basic (default) | hardware | max
+}
+
+// SecurityLevel returns the security level, basic when unset.
+func (e *Edition) SecurityLevel() string {
+	if e.Security == "" {
+		return "basic"
+	}
+	return e.Security
 }
 
 // SaaS reports whether the profile runs a control plane.
@@ -172,7 +180,7 @@ func schema() (*jsonschema.Schema, error) {
 	if compiled != nil {
 		return compiled, nil
 	}
-	doc, err := jsonschema.UnmarshalJSON(bytes.NewReader(schemaJSON))
+	doc, err := jsonschema.UnmarshalJSON(bytes.NewReader(schemas.Edition))
 	if err != nil {
 		return nil, err
 	}
@@ -213,27 +221,9 @@ func Parse(raw []byte) (*Edition, error) {
 	return &e, nil
 }
 
-// check holds the rules the schema cannot express (fail closed, never a silent fallback).
+// check applies the compatibility table without a license file (fail closed, never a silent fallback).
 func (e *Edition) check() error {
-	for _, rt := range e.Runtimes {
-		if rt == "cursor-sdk" && e.SaaS() {
-			return fmt.Errorf("runtimes: cursor-sdk is not allowed in %s (Cursor may not be resold; private profiles only)", e.Profile)
-		}
-	}
-	seen := map[string]bool{}
-	for _, p := range e.Providers {
-		if seen[p.ID] {
-			return fmt.Errorf("providers: duplicate id %q", p.ID)
-		}
-		seen[p.ID] = true
-		if e.Contour == "ru" && p.Jurisdiction != "ru" {
-			return fmt.Errorf("providers.%s: jurisdiction %q is outside the RU contour", p.ID, p.Jurisdiction)
-		}
-	}
-	if e.SaaS() && e.Auth != nil && e.Auth.Kind == "oidc" && len(e.Auth.Issuers) == 0 {
-		return fmt.Errorf("auth: oidc needs at least one issuer")
-	}
-	return nil
+	return Problems(Check(e, nil)).Err()
 }
 
 // Load reads and parses path.
@@ -243,19 +233,4 @@ func Load(path string) (*Edition, error) {
 		return nil, err
 	}
 	return Parse(raw)
-}
-
-// Source is where the vendored schema comes from.
-type Source struct {
-	Repo   string `json:"repo"`
-	Path   string `json:"path"`
-	Commit string `json:"commit"`
-	SHA256 string `json:"sha256"`
-}
-
-// SchemaSource returns the pin of the vendored schema and its bytes.
-func SchemaSource() (Source, []byte) {
-	var s Source
-	_ = json.Unmarshal(sourceJSON, &s)
-	return s, schemaJSON
 }
