@@ -226,7 +226,7 @@ func Run(o Options) error {
 			ver, len(bin), map[bool]string{true: ", license.json", false: ""}[lic != nil], len(names), strings.Join(names, " "), o.User, o.Host, o.Dir),
 		"stop: " + o.Stop,
 		"snapshot " + o.Dir + "/data and the current files to " + o.Dir + "/backups/",
-		"swap in the new files (the previous ones kept as .prev)",
+		"swap in the new files (the snapshot keeps the previous ones)",
 		"start: " + o.Start,
 		fmt.Sprintf("health: %s within %s, else roll back (previous files and the data snapshot) and fail", o.HealthURL, o.HealthTimeout),
 	}
