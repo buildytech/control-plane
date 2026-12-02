@@ -1,5 +1,6 @@
-// Package deploy is `control-plane deploy` (ADR 0004 section 6): the whole deploy of a control plane from a Git
-// repository, so a CI file on any forge only calls the binary. It checks the edition and the license, verifies the
+// Package deploy is `control-plane deploy` (ADR 0004 section 6): the whole deploy of an edition from a Git
+// repository, so a CI file on any forge only calls the binary. SaaS editions deploy the control plane; private editions
+// (private-server, private-browser) deploy the vibechat-server package, see private.go. It checks the edition and the license, verifies the
 // signature of the last edition.json commit when security is not basic, downloads the release and verifies SHA256SUMS,
 // uploads the binary, the edition, the license and the secrets over SSH, snapshots the data, restarts, health-checks
 // and rolls back on failure. Secret values come from the environment of the job and are written to the server
@@ -45,6 +46,9 @@ type Options struct {
 	HealthTimeout           time.Duration
 	SecretsAge, AgeIdentity string
 	AllowedSigners, RepoDir string
+	ServerVersion           string   // private editions: release tag (vX.Y.Z) or latest of the vibechat-server package
+	ServerRepo              string   // private editions: where that release lives (default buildytech/vibechat-desktop)
+	TLS                     string   // private-browser: caddy (install and configure Caddy) or none (you run your own proxy)
 	Set                     []string // KEY=VALUE, non-secret settings of the env file
 	Secrets                 []string // extra secret names taken from the environment
 	Keep                    int
@@ -56,6 +60,7 @@ type Options struct {
 	LicenseKeys             map[string]ed25519.PublicKey // tests only; nil = embedded keys
 	licenseUpdatesUntil     time.Time
 	licenseChecked          bool
+	priv                    privatePaths // tests only; zero = the real paths of the package
 }
 
 type multi []string
@@ -104,12 +109,15 @@ func Main(args []string, out io.Writer) error {
 	fs.StringVar(&o.KnownHosts, "known-hosts", env("DEPLOY_KNOWN_HOSTS_FILE", ""), "known_hosts file pinning the server key (recommended; else accept-new)")
 	fs.StringVar(&o.Version, "version", env("DEPLOY_VERSION", "latest"), "release tag (vX.Y.Z) or latest")
 	fs.StringVar(&o.Repo, "repo", "buildytech/control-plane", "release repository")
-	fs.StringVar(&o.From, "from", "", "local folder with control-plane-linux-<arch> and SHA256SUMS instead of the release")
+	fs.StringVar(&o.From, "from", "", "local folder with control-plane-linux-<arch> and SHA256SUMS (private editions also vibechat-server-linux-amd64.deb, listed in the same SHA256SUMS) instead of the releases")
 	fs.StringVar(&o.Arch, "arch", env("DEPLOY_ARCH", "amd64"), "server architecture: amd64 or arm64")
 	fs.StringVar(&o.Dir, "dir", env("DEPLOY_DIR", "/opt/vibebuildy"), "install folder on the server")
-	fs.StringVar(&o.Stop, "stop", env("DEPLOY_STOP", "sudo systemctl stop control-plane"), "command that stops the service")
-	fs.StringVar(&o.Start, "start", env("DEPLOY_START", "sudo systemctl start control-plane"), "command that starts the service")
-	fs.StringVar(&o.HealthURL, "health-url", env("DEPLOY_HEALTH_URL", "http://127.0.0.1:8090/_cp/healthz"), "health URL, checked on the server")
+	fs.StringVar(&o.Stop, "stop", env("DEPLOY_STOP", ""), "command that stops the service (default by profile: SaaS sudo systemctl stop control-plane; private systemctl stop vibechat-server)")
+	fs.StringVar(&o.Start, "start", env("DEPLOY_START", ""), "command that starts the service (default by profile, as --stop)")
+	fs.StringVar(&o.HealthURL, "health-url", env("DEPLOY_HEALTH_URL", ""), "health URL, checked on the server (default by profile: SaaS http://127.0.0.1:8090/_cp/healthz; private http://127.0.0.1:18120/runtime/v1/host/hello)")
+	fs.StringVar(&o.ServerVersion, "server-version", env("DEPLOY_SERVER_VERSION", "latest"), "private editions: vibechat-server release tag (vX.Y.Z) or latest")
+	fs.StringVar(&o.ServerRepo, "server-repo", "buildytech/vibechat-desktop", "private editions: repository of the vibechat-server releases")
+	fs.StringVar(&o.TLS, "tls", env("DEPLOY_TLS", ""), "private-browser: caddy (default: Caddy on the server serves your domain with automatic TLS) or none (your own reverse proxy)")
 	ht, err := time.ParseDuration(env("DEPLOY_HEALTH_TIMEOUT", "60s"))
 	if err != nil {
 		return fmt.Errorf("DEPLOY_HEALTH_TIMEOUT: %w", err)
@@ -188,8 +196,16 @@ func Run(o Options) error {
 	if err != nil {
 		return err
 	}
-	if !ed.SaaS() {
-		return fmt.Errorf("edition %s is %s: deploy is for the SaaS profiles (private editions: vibechat-server edition apply)", ed.Edition, ed.Profile)
+	if ed.SaaS() {
+		if o.Stop == "" {
+			o.Stop = "sudo systemctl stop control-plane"
+		}
+		if o.Start == "" {
+			o.Start = "sudo systemctl start control-plane"
+		}
+		if o.HealthURL == "" {
+			o.HealthURL = "http://127.0.0.1:8090/_cp/healthz"
+		}
 	}
 	var lic []byte
 	if o.License != "" {
@@ -211,6 +227,9 @@ func Run(o Options) error {
 	bin, ver, err := o.release()
 	if err != nil {
 		return err
+	}
+	if !ed.SaaS() {
+		return o.runPrivate(ed, lic, bin, ver)
 	}
 	// 4. env file
 	envFile, names, err := o.envFile(ed)

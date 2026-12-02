@@ -8,6 +8,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/buildytech/control-plane/internal/edition"
 )
@@ -24,6 +25,21 @@ func (m *meter) Record(_ string, u Usage) {
 	m.mu.Lock()
 	m.recs = append(m.recs, u)
 	m.mu.Unlock()
+}
+
+// records waits for n metered requests: the gateway records usage after it has finished the response, so the client
+// can return first, and a plain read of recs would race with the handler.
+func (m *meter) records(n int) []Usage {
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		m.mu.Lock()
+		got := append([]Usage(nil), m.recs...)
+		m.mu.Unlock()
+		if len(got) >= n || time.Now().After(deadline) {
+			return got
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
 }
 
 func setup(t *testing.T, upstream http.HandlerFunc, priced bool) (*meter, *httptest.Server) {
@@ -81,8 +97,8 @@ func TestStreamMeteredAndKeyAdded(t *testing.T) {
 	if res.StatusCode != 200 || !strings.Contains(string(b), "[DONE]") {
 		t.Fatalf("%d %s", res.StatusCode, b)
 	}
-	if len(m.recs) != 1 || m.recs[0].PromptTokens != 1000 || m.recs[0].CompletionTokens != 500 || m.recs[0].Credits != 2 || m.recs[0].ReportedCostUSD != 0.01 {
-		t.Fatalf("usage %+v", m.recs)
+	if recs := m.records(1); len(recs) != 1 || recs[0].PromptTokens != 1000 || recs[0].CompletionTokens != 500 || recs[0].Credits != 2 || recs[0].ReportedCostUSD != 0.01 {
+		t.Fatalf("usage %+v", recs)
 	}
 }
 
@@ -111,8 +127,8 @@ func TestMeasurementModeChargesZero(t *testing.T) {
 	}, false)
 	m.bal = 0 // unpriced: no precheck
 	res := post(t, s.URL+"/gw/p/v1/chat/completions", "good", `{"model":"m"}`)
-	if res.StatusCode != 200 || len(m.recs) != 1 || m.recs[0].Credits != 0 || m.recs[0].PromptTokens != 7 {
-		t.Fatalf("%d %+v", res.StatusCode, m.recs)
+	if recs := m.records(1); res.StatusCode != 200 || len(recs) != 1 || recs[0].Credits != 0 || recs[0].PromptTokens != 7 {
+		t.Fatalf("%d %+v", res.StatusCode, recs)
 	}
 }
 

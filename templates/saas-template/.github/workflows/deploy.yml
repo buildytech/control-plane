@@ -1,5 +1,6 @@
-# Deploys this edition with control-plane deploy (buildytech/control-plane). All the logic is in the binary: this file
-# only installs it (checksum verified) and passes the Secrets. See README.md for the Secrets to set.
+# Deploys this edition (SaaS or private) with control-plane deploy (buildytech/control-plane). All the logic is in the
+# binary: this file only installs it (checksum verified) and passes the Secrets, so it ports to any CI that can run a
+# shell step (GitVerse, GitLab, Forgejo): the same variables, the same command. See README.md for the Secrets to set.
 name: deploy
 on:
   workflow_dispatch:
@@ -42,20 +43,9 @@ jobs:
           VPS_KNOWN_HOSTS: ${{ secrets.VPS_KNOWN_HOSTS }}
           LICENSE_FILE: ${{ secrets.LICENSE_FILE }}
           SECRETS_AGE: ${{ secrets.SECRETS_AGE }}
-          # raw secrets named by the edition (providers[].keyEnv, payment keys); unset ones stay empty and are skipped.
-          # Add a line here for every other keyEnv your edition uses. deploy never prints a value.
-          VIBECHAT_CLOUDRU_KEY: ${{ secrets.VIBECHAT_CLOUDRU_KEY }}
-          VIBECHAT_YANDEX_KEY: ${{ secrets.VIBECHAT_YANDEX_KEY }}
-          VIBECHAT_RUCOMPAT_KEY: ${{ secrets.VIBECHAT_RUCOMPAT_KEY }}
-          VIBECHAT_OPENROUTER_KEY: ${{ secrets.VIBECHAT_OPENROUTER_KEY }}
-          VIBECHAT_XAI_KEY: ${{ secrets.VIBECHAT_XAI_KEY }}
-          CURSOR_API_KEY: ${{ secrets.CURSOR_API_KEY }}
-          CP_YOOKASSA_SHOP_ID: ${{ secrets.CP_YOOKASSA_SHOP_ID }}
-          CP_YOOKASSA_SECRET_KEY: ${{ secrets.CP_YOOKASSA_SECRET_KEY }}
-          CP_ROBOKASSA_LOGIN: ${{ secrets.CP_ROBOKASSA_LOGIN }}
-          CP_ROBOKASSA_PASSWORD1: ${{ secrets.CP_ROBOKASSA_PASSWORD1 }}
-          CP_ROBOKASSA_PASSWORD2: ${{ secrets.CP_ROBOKASSA_PASSWORD2 }}
-          CP_MASTER_KEY: ${{ secrets.CP_MASTER_KEY }}
+          # every repository Secret reaches the binary as one JSON object; it carries into the server's env file only the
+          # names the edition needs (providers[].keyEnv, CURSOR_API_KEY, payment keys, CP_MASTER_KEY). deploy never prints a value.
+          DEPLOY_SECRETS_JSON: ${{ toJSON(secrets) }}
           DRY_RUN: ${{ inputs.dry_run }}
         run: |
           set -eu

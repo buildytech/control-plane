@@ -110,6 +110,38 @@ prints a one-time link (10 minutes, audited).
 
 `control-plane update check --current vX.Y.Z --channel stable|edge` reports a newer release.
 
+### Deploy a private edition
+
+The same command deploys a private edition (`private-server`, `private-browser`): there is no control plane, so what
+goes to the server is the `vibechat-server` package (the `.deb` of
+[buildytech/vibechat-desktop](https://github.com/buildytech/vibechat-desktop/releases), checked against its `SHA256SUMS`;
+it carries the `cursor-sdk-bridge`), the control-plane binary (it runs `install --apply` there), `edition.json`,
+`license.json` and an env file. Tenants, billing and `CP_MASTER_KEY` do not exist for it. The server must be Debian 13
+(trixie), amd64; the SSH user is root or has passwordless `sudo` (the package is installed with apt-get and the unit
+is restarted).
+
+On the server, as root: stop the service, snapshot the settings and secrets (`contour.json`, `agents.json`, `secrets/`,
+`auth/`; never the projects) and the replaced files, `apt-get install` the package, run
+`control-plane install --apply` (the edition into the contour; `CURSOR_API_KEY` into the secrets file and out of the env
+file), write a systemd drop-in (`EnvironmentFile`, and for `private-browser` the allowed host and the sign-in form), start,
+check `/runtime/v1/host/hello`, and roll back (previous package, files and settings) on failure. On the first install a
+sign-in token is written to `<dir>/first-login-token` (root only, never printed): read it once, sign in, delete the file.
+For `private-browser` Caddy is installed and serves your domain with automatic TLS to `127.0.0.1:18120` (`--tls none` or
+`DEPLOY_TLS=none`: your own proxy; an existing `Caddyfile` that this deploy did not write is never overwritten). The A
+record must point at the server, ports 80 and 443 must be open.
+
+| Secret (environment of the job) | Needed when |
+| --- | --- |
+| `VPS_HOST`, `VPS_USER`, `SSH_KEY` (file), `VPS_KNOWN_HOSTS` (file, recommended) | always (without a host: dry run) |
+| `LICENSE_FILE` (license.json) | recommended: without it the edition runs in base mode; the license's host must match `branding.appDomain` |
+| `CURSOR_API_KEY` | `cursor-sdk` in `runtimes`; optional (the owner can set it in Settings > Models and keys; when the secret is set, every deploy stores it again) |
+| each `providers[].keyEnv` | `pi` in `runtimes` (a provider without its key stays off) |
+
+Options: `--server-version vX.Y.Z|latest` (`DEPLOY_SERVER_VERSION`; the package release), `--version` (the control-plane
+release), `--tls caddy|none`, `--dir`, `--keep`; `DEPLOY_STOP`, `DEPLOY_START` and `DEPLOY_HEALTH_URL` are SaaS settings
+(a private edition refuses them when they name the control plane). `--dry-run` checks the edition, the license, downloads
+and verifies both releases and prints the plan without touching the server.
+
 ## Test stands
 
 `scripts/box-stands.sh` starts saas-ru, saas-eu, a private-browser server, the test issuer, the edge and an ngrok tunnel on

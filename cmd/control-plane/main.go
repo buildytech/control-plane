@@ -10,7 +10,7 @@
 //	control-plane edge --listen A --stand name=label@addr[/home] ...  several stands behind one public test host
 //	control-plane license keygen|issue|verify  signed license files (ADR 0004)
 //	control-plane edition check [--license F] F | edition migrate [--write] F  compatibility table with hints; schema upgrades
-//	control-plane deploy [flags]        deploy over SSH from a Git checkout (CI): verify, upload, snapshot, restart, health, rollback
+//	control-plane deploy [flags]        deploy over SSH from a Git checkout (CI): verify, upload, snapshot, restart, health, rollback (SaaS control plane, or a private edition's vibechat-server package)
 //	control-plane update check --current vX.Y.Z [--channel stable|edge]  is there a newer release
 //	control-plane health --url U        wait until the control plane is healthy
 //	control-plane version

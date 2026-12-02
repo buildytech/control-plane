@@ -110,6 +110,8 @@ func EnvFile(ed *edition.Edition, prefix, driver, bin string) string {
 }
 
 // SecretNames are the environment variables of an edition that hold secrets (deploy carries their values from CI).
+// A private edition has no control plane, billing or database: only the Cursor key (when cursor-sdk is a runtime) and
+// the providers' keys.
 func SecretNames(ed *edition.Edition) []string {
 	var out []string
 	seen := map[string]bool{}
@@ -118,6 +120,13 @@ func SecretNames(ed *edition.Edition) []string {
 			seen[n] = true
 			out = append(out, n)
 		}
+	}
+	if !ed.SaaS() {
+		add(ed.CursorSDKKey())
+		for _, p := range ed.Providers {
+			add(p.KeyEnv)
+		}
+		return out
 	}
 	for _, p := range ed.Providers {
 		add(p.KeyEnv)
