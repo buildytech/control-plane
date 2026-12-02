@@ -1,0 +1,4 @@
+# SSH keys allowed to sign changes of edition.json (checked by control-plane deploy when "security" is hardware or max;
+# max needs two). One line per key: <email> <key type> <public key>. A FIDO2 key (sk-ssh-ed25519@openssh.com) is
+# recommended: ssh-keygen -t ed25519-sk, then git config gpg.format ssh, git config user.signingkey <key.pub>, commit -S.
+# operator@example.org sk-ssh-ed25519@openssh.com AAAA...

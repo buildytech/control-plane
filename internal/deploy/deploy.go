@@ -22,6 +22,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -62,11 +63,32 @@ type multi []string
 func (m *multi) String() string     { return strings.Join(*m, ",") }
 func (m *multi) Set(v string) error { *m = append(*m, v); return nil }
 
-// Main parses the flags (defaults from DEPLOY_* environment variables, so CI files stay thin) and deploys.
+// Main parses the flags and deploys. Defaults come from the environment and from a committed settings file
+// (deploy.env: DEPLOY_* options and non-secret KEY=VALUE settings of the server), so CI files stay thin. Secret values
+// come from the environment, or from DEPLOY_SECRETS_JSON (GitHub: toJSON(secrets)), and are never printed.
 func Main(args []string, out io.Writer) error {
-	o := Options{Getenv: os.Getenv, Out: out, HTTP: &http.Client{Timeout: 5 * time.Minute}, Now: time.Now}
+	o := Options{Out: out, HTTP: &http.Client{Timeout: 5 * time.Minute}, Now: time.Now}
+	file, fileSet, err := loadSettings(os.Getenv("DEPLOY_SETTINGS"))
+	if err != nil {
+		return err
+	}
+	secretsJSON := map[string]string{}
+	if raw := os.Getenv("DEPLOY_SECRETS_JSON"); raw != "" {
+		if err := json.Unmarshal([]byte(raw), &secretsJSON); err != nil {
+			return errors.New("DEPLOY_SECRETS_JSON: not a JSON object of strings")
+		}
+	}
+	o.Getenv = func(k string) string {
+		if v := os.Getenv(k); v != "" {
+			return v
+		}
+		return secretsJSON[k]
+	}
 	env := func(k, def string) string {
 		if v := os.Getenv(k); v != "" {
+			return v
+		}
+		if v := file[k]; v != "" {
 			return v
 		}
 		return def
@@ -76,18 +98,23 @@ func Main(args []string, out io.Writer) error {
 	fs.StringVar(&o.License, "license", env("DEPLOY_LICENSE", ""), "license.json (without one the server runs in base mode)")
 	fs.StringVar(&o.Host, "host", env("VPS_HOST", ""), "server host")
 	fs.StringVar(&o.User, "user", env("VPS_USER", ""), "SSH user")
-	fs.IntVar(&o.Port, "port", 22, "SSH port")
+	port, _ := strconv.Atoi(env("DEPLOY_PORT", "22"))
+	fs.IntVar(&o.Port, "port", port, "SSH port")
 	fs.StringVar(&o.SSHKey, "ssh-key", env("DEPLOY_SSH_KEY_FILE", ""), "SSH private key file")
 	fs.StringVar(&o.KnownHosts, "known-hosts", env("DEPLOY_KNOWN_HOSTS_FILE", ""), "known_hosts file pinning the server key (recommended; else accept-new)")
 	fs.StringVar(&o.Version, "version", env("DEPLOY_VERSION", "latest"), "release tag (vX.Y.Z) or latest")
 	fs.StringVar(&o.Repo, "repo", "buildytech/control-plane", "release repository")
 	fs.StringVar(&o.From, "from", "", "local folder with control-plane-linux-<arch> and SHA256SUMS instead of the release")
-	fs.StringVar(&o.Arch, "arch", "amd64", "server architecture: amd64 or arm64")
+	fs.StringVar(&o.Arch, "arch", env("DEPLOY_ARCH", "amd64"), "server architecture: amd64 or arm64")
 	fs.StringVar(&o.Dir, "dir", env("DEPLOY_DIR", "/opt/vibebuildy"), "install folder on the server")
 	fs.StringVar(&o.Stop, "stop", env("DEPLOY_STOP", "sudo systemctl stop control-plane"), "command that stops the service")
 	fs.StringVar(&o.Start, "start", env("DEPLOY_START", "sudo systemctl start control-plane"), "command that starts the service")
 	fs.StringVar(&o.HealthURL, "health-url", env("DEPLOY_HEALTH_URL", "http://127.0.0.1:8090/_cp/healthz"), "health URL, checked on the server")
-	fs.DurationVar(&o.HealthTimeout, "health-timeout", 60*time.Second, "how long to wait for health")
+	ht, err := time.ParseDuration(env("DEPLOY_HEALTH_TIMEOUT", "60s"))
+	if err != nil {
+		return fmt.Errorf("DEPLOY_HEALTH_TIMEOUT: %w", err)
+	}
+	fs.DurationVar(&o.HealthTimeout, "health-timeout", ht, "how long to wait for health")
 	fs.StringVar(&o.SecretsAge, "secrets-age", env("DEPLOY_SECRETS_AGE", ""), "age-encrypted env file (to the server's recipient), decrypted on the server")
 	fs.StringVar(&o.AgeIdentity, "age-identity", env("DEPLOY_AGE_IDENTITY", "/etc/vibebuildy/age.key"), "age identity on the server")
 	fs.StringVar(&o.AllowedSigners, "allowed-signers", env("DEPLOY_ALLOWED_SIGNERS", "allowed_signers"), "SSH allowed signers of edition commits (security hardware or max)")
@@ -100,8 +127,41 @@ func Main(args []string, out io.Writer) error {
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
-	o.Set, o.Secrets = set, sec
+	o.Set, o.Secrets = append(fileSet, set...), sec
 	return Run(o)
+}
+
+// loadSettings reads deploy.env (path, or ./deploy.env when it exists): DEPLOY_* keys are options, other keys are
+// server settings for the env file. Secrets do not belong there (the file is committed).
+func loadSettings(path string) (map[string]string, []string, error) {
+	opts := map[string]string{}
+	var set []string
+	if path == "" {
+		if _, err := os.Stat("deploy.env"); err != nil {
+			return opts, nil, nil
+		}
+		path = "deploy.env"
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return nil, nil, err
+	}
+	for i, l := range strings.Split(string(raw), "\n") {
+		l = strings.TrimSpace(l)
+		if l == "" || strings.HasPrefix(l, "#") {
+			continue
+		}
+		k, v, ok := strings.Cut(l, "=")
+		if !ok || !nameRe.MatchString(k) {
+			return nil, nil, fmt.Errorf("%s:%d: KEY=VALUE", path, i+1)
+		}
+		if strings.HasPrefix(k, "DEPLOY_") {
+			opts[k] = v
+		} else {
+			set = append(set, k+"="+v)
+		}
+	}
+	return opts, set, nil
 }
 
 func (o *Options) logf(format string, a ...any) { fmt.Fprintf(o.Out, format+"\n", a...) }

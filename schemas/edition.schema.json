@@ -50,8 +50,10 @@
     "channel": {
       "enum": [
         "stable",
+        "edge",
         "canary"
-      ]
+      ],
+      "description": "Release channel (ADR 0004): stable = releases, edge = pre-releases too. canary is the old name of edge (edition migrate rewrites it)."
     },
     "runtimes": {
       "type": "array",

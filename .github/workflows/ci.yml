@@ -18,3 +18,7 @@ jobs:
       - run: go vet ./...
       - run: go test ./...
       - run: sh -n scripts/install.sh
+      - name: edition check (examples and the template)
+        run: |
+          go build -o /tmp/control-plane ./cmd/control-plane
+          for f in examples/*.edition.json templates/saas-template/edition.json; do /tmp/control-plane edition check "$f"; done

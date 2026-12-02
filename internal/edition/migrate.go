@@ -36,6 +36,10 @@ func Migrate(raw []byte) (out []byte, from int, changed bool, err error) {
 		}
 		m["schemaVersion"] = v + 1
 	}
+	renamed := false
+	if m["channel"] == "canary" { // the old name of edge
+		m["channel"], renamed = "edge", true
+	}
 	out, err = json.MarshalIndent(m, "", "  ")
 	if err != nil {
 		return nil, from, false, err
@@ -44,5 +48,5 @@ func Migrate(raw []byte) (out []byte, from int, changed bool, err error) {
 	if _, err := Parse(out); err != nil {
 		return nil, from, false, err
 	}
-	return out, from, from != CurrentSchemaVersion, nil
+	return out, from, from != CurrentSchemaVersion || renamed, nil
 }

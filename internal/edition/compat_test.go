@@ -135,6 +135,12 @@ func TestMigrate(t *testing.T) {
 	if _, _, changed, err := Migrate(out); err != nil || changed {
 		t.Fatalf("current: %v %v", err, changed)
 	}
+	m["schemaVersion"] = 1
+	m["channel"] = "canary"
+	raw, _ = json.Marshal(m)
+	if out, _, changed, err := Migrate(raw); err != nil || !changed || !strings.Contains(string(out), `"channel": "edge"`) {
+		t.Fatalf("canary: %v %v", err, changed)
+	}
 	m["schemaVersion"] = 9
 	raw, _ = json.Marshal(m)
 	if _, _, _, err := Migrate(raw); err == nil || !strings.Contains(err.Error(), "update control-plane") {

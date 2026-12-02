@@ -1,0 +1,65 @@
+# Deploys this edition with control-plane deploy (buildytech/control-plane). All the logic is in the binary: this file
+# only installs it (checksum verified) and passes the Secrets. See README.md for the Secrets to set.
+name: deploy
+on:
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: Check the edition and the license, download and verify the release, print the plan; touch no server
+        type: boolean
+        default: false
+  push:
+    branches: [main]
+    paths: [edition.json, VERSION, deploy.env, allowed_signers]
+permissions:
+  contents: read
+concurrency:
+  group: deploy
+  cancel-in-progress: false
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment: production
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # the signature check reads the history of edition.json
+      - name: Install control-plane
+        run: |
+          set -eu
+          v="$(cat VERSION)"
+          base="https://github.com/buildytech/control-plane/releases/download/$v"
+          curl -fsSL "$base/control-plane-linux-amd64" -o "$RUNNER_TEMP/control-plane-linux-amd64"
+          curl -fsSL "$base/SHA256SUMS" -o "$RUNNER_TEMP/SHA256SUMS"
+          (cd "$RUNNER_TEMP" && grep " control-plane-linux-amd64\$" SHA256SUMS | sha256sum -c -)
+          install -m 0755 "$RUNNER_TEMP/control-plane-linux-amd64" "$RUNNER_TEMP/control-plane"
+          "$RUNNER_TEMP/control-plane" version
+      - name: Deploy
+        env:
+          VPS_HOST: ${{ secrets.VPS_HOST }}
+          VPS_USER: ${{ secrets.VPS_USER }}
+          SSH_KEY: ${{ secrets.SSH_KEY }}
+          VPS_KNOWN_HOSTS: ${{ secrets.VPS_KNOWN_HOSTS }}
+          LICENSE_FILE: ${{ secrets.LICENSE_FILE }}
+          SECRETS_AGE: ${{ secrets.SECRETS_AGE }}
+          # every repository secret, so the raw secret names of the edition (keyEnv, payment keys) reach deploy;
+          # deploy takes only the names the edition needs and never prints a value
+          DEPLOY_SECRETS_JSON: ${{ toJSON(secrets) }}
+          DRY_RUN: ${{ inputs.dry_run }}
+        run: |
+          set -eu
+          umask 077
+          t="$RUNNER_TEMP/deploy"
+          mkdir -p "$t"
+          set -- --version "$(cat VERSION)"
+          if [ -n "${LICENSE_FILE:-}" ]; then printf '%s\n' "$LICENSE_FILE" > "$t/license.json"; set -- "$@" --license "$t/license.json"; fi
+          if [ -n "${SECRETS_AGE:-}" ]; then printf '%s\n' "$SECRETS_AGE" > "$t/secrets.age"; set -- "$@" --secrets-age "$t/secrets.age"; fi
+          if [ "${DRY_RUN:-false}" = "true" ] || [ -z "${VPS_HOST:-}" ]; then
+            [ -n "${VPS_HOST:-}" ] || echo "::notice::VPS_HOST is not set: dry run"
+            set -- "$@" --dry-run
+          else
+            printf '%s\n' "$SSH_KEY" > "$t/ssh_key"
+            set -- "$@" --ssh-key "$t/ssh_key"
+            if [ -n "${VPS_KNOWN_HOSTS:-}" ]; then printf '%s\n' "$VPS_KNOWN_HOSTS" > "$t/known_hosts"; set -- "$@" --known-hosts "$t/known_hosts"; fi
+          fi
+          "$RUNNER_TEMP/control-plane" deploy "$@"

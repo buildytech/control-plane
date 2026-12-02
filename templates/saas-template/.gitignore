@@ -1,0 +1,5 @@
+# never commit secrets
+*.env.local
+license.json
+secrets.env
+*.key

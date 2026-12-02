@@ -1,0 +1,120 @@
+{
+  "schemaVersion": 1,
+  "edition": "my-vibebuildy",
+  "profile": "saas-ru",
+  "contour": "ru",
+  "dataRegion": "ru",
+  "channel": "stable",
+  "runtimes": [
+    "pi"
+  ],
+  "providers": [
+    {
+      "id": "cloudru",
+      "label": "Cloud.ru GigaChat-4",
+      "jurisdiction": "ru",
+      "baseUrl": "https://foundation-models.api.cloud.ru/v1",
+      "keyEnv": "VIBECHAT_CLOUDRU_KEY",
+      "quirks": {
+        "echoFields": [
+          "tool_state_id"
+        ]
+      },
+      "models": [
+        {
+          "id": "gigachat-4",
+          "label": "GigaChat-4 708B",
+          "upstream": "GigaChat/GigaChat-4-708B-A41",
+          "contextWindow": 1000000,
+          "maxTokens": 8192
+        }
+      ]
+    }
+  ],
+  "templates": [
+    "svelte",
+    "react",
+    "templ"
+  ],
+  "auth": {
+    "kind": "pocketbase"
+  },
+  "access": {
+    "signup": "invite",
+    "questionnaire": true,
+    "previewModeration": "manual"
+  },
+  "billing": {
+    "gateway": "yookassa",
+    "currency": "RUB",
+    "mode": "fake",
+    "creditsPerUnit": 1,
+    "fiscal": "54fz"
+  },
+  "plans": [
+    {
+      "id": "start",
+      "name": "Start",
+      "price": 2000,
+      "period": "month",
+      "credits": 2000,
+      "limits": {
+        "cells": 1,
+        "projects": 5,
+        "members": 1,
+        "sleepAfterMinutes": 30
+      }
+    },
+    {
+      "id": "pro",
+      "name": "Pro",
+      "price": 5000,
+      "period": "month",
+      "credits": 5000,
+      "limits": {
+        "cells": 1,
+        "projects": 20,
+        "members": 3,
+        "sleepAfterMinutes": 60
+      }
+    },
+    {
+      "id": "team",
+      "name": "Team",
+      "price": 20000,
+      "period": "month",
+      "credits": 20000,
+      "limits": {
+        "cells": 3,
+        "projects": 100,
+        "members": 10,
+        "sleepAfterMinutes": 120
+      }
+    }
+  ],
+  "creditPacks": [
+    {
+      "id": "c1000",
+      "price": 1000,
+      "credits": 1000
+    },
+    {
+      "id": "c5000",
+      "price": 5000,
+      "credits": 5000
+    }
+  ],
+  "branding": {
+    "name": "VibeBuildy RU (example)",
+    "appDomain": "app.example.ru",
+    "previewDomain": "preview.localhost"
+  },
+  "legal": {
+    "operatorName": "OOO IT Garage (test)",
+    "operatorContact": "operator@example.ru",
+    "offer": "offer-ru-v1",
+    "privacy": "pd-policy-ru-v1"
+  },
+  "license": "extended",
+  "security": "basic"
+}

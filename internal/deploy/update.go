@@ -92,6 +92,9 @@ func UpdateMain(args []string, out io.Writer) error {
 	if _, _, ok := semver(*cur); !ok {
 		return fmt.Errorf("--current: vX.Y.Z, not %q", *cur)
 	}
+	if *channel == "canary" { // the old name of edge
+		*channel = "edge"
+	}
 	if *channel != "stable" && *channel != "edge" {
 		return errors.New("--channel: stable or edge")
 	}

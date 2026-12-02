@@ -36,7 +36,6 @@ stage)
     ( umask 077; age -d -i %s "$D/incoming/secrets.age" >> "$D/incoming/control-plane.env" )
     rm -f "$D/incoming/secrets.age"
   fi
-  "$D/incoming/control-plane" edition check "$D/incoming/edition.json" >/dev/null
   ;;
 swap)
   ( %s ) || true
@@ -51,7 +50,16 @@ swap)
   %s
   ;;
 health)
-  "$D/bin/control-plane" health --url %s --timeout %s
+  U=%s
+  end=$(( $(date +%%s) + %d ))
+  while :; do
+    if command -v curl >/dev/null 2>&1; then out=$(curl -fsS --max-time 5 "$U" 2>/dev/null) || out=""
+    elif command -v wget >/dev/null 2>&1; then out=$(wget -qO- -T 5 "$U" 2>/dev/null) || out=""
+    else out=$("$D/bin/control-plane" health --url "$U" --timeout 5s 2>/dev/null) || out=""; fi
+    case "$out" in *'"ok":true'*) echo "healthy: $out"; exit 0 ;; esac
+    [ "$(date +%%s)" -lt "$end" ] || { echo "not healthy after %s" >&2; exit 1; }
+    sleep 1
+  done
   ;;
 rollback)
   ( %s ) || true
@@ -68,7 +76,7 @@ prune)
   ;;
 *) echo "unknown phase $1" >&2; exit 2 ;;
 esac
-`, quote(o.Dir), quote(ts), quote(o.AgeIdentity), o.Stop, o.Start, quote(o.HealthURL), quote(o.HealthTimeout.String()), o.Stop, o.Start, o.Keep+1)
+`, quote(o.Dir), quote(ts), quote(o.AgeIdentity), o.Stop, o.Start, quote(o.HealthURL), int(o.HealthTimeout.Seconds()), o.HealthTimeout, o.Stop, o.Start, o.Keep+1)
 }
 
 func (o *Options) sshArgs(remoteCmd string) []string {

@@ -39,6 +39,9 @@ flowchart LR
 | Installer | `internal/install`, `scripts/install.sh` | Checks an `edition.json`, writes the env file (names only, no secrets) and the systemd unit; `install.sh` verifies the release binary against `SHA256SUMS`. |
 | Edge (tests) | `internal/edge` | Several stands behind one public test domain: a cookie picks the stand, `/p/<stand>-<id>/` routes by slug. |
 | Test issuer | `cmd/testissuer` | TEST ONLY OpenID Connect issuer with dynamic registration. |
+| License | `internal/license`, `schemas/license.schema.json` | Ed25519-signed `license.json` (tier regular or extended, host, updates period, purchase id only), verified offline with embedded keys; missing, invalid or foreign: base mode (works, one user, no paid content). `maxUsers` is enforced at sign-up. |
+| Deploy | `internal/deploy`, `templates/saas-template` | `control-plane deploy`: Git and CI are the control plane of an extended install (ADR 0004). |
+| Secrets at rest | `internal/secretbox` | Login provider client secrets encrypted (AES-256-GCM) with `CP_MASTER_KEY`. |
 | Legal | `internal/web/legal.go` | TEMPLATE texts, clearly marked, until a lawyer reviews them. |
 
 ## Run
@@ -60,6 +63,44 @@ Routes on the public host: `/_cp/` account UI, `/_cp/hooks/<gateway>` payment we
 published sites, everything else proxied to the signed-in user's own cell. `/gw/`, the PocketBase admin `/_/` and
 `/api/` answer only on the machine itself.
 
+## Licenses (ADR 0004)
+
+| Tier | Profiles | Users | Cursor SDK |
+| --- | --- | --- | --- |
+| `regular` | private-server, private-browser | 1 (the owner) | the owner's own key |
+| `extended` | saas-ru, saas-eu (and private) | unlimited | each tenant's own key (byok; planned in the cells) |
+
+```sh
+control-plane license keygen --id KEY-ID --out key.json         # private key 0600, never in a repository
+control-plane license issue --tier extended --host app.example.ru --days 365 --licensee PURCHASE-ID --key key.json --out license.json
+control-plane license verify --edition edition.json license.json
+control-plane edition check --license license.json edition.json  # the compatibility table, with hints
+control-plane edition migrate --write edition.json               # upgrade schemaVersion (and old names)
+```
+
+The server reads `CP_LICENSE`. The binary embeds only the key `TEST-2026-1` (test stands, never sold): the production
+public key is added before the first sale. A version released after the license's `updatesUntil` runs in base mode;
+the version you have keeps running.
+
+Emergency access when a login provider is broken: `control-plane admin login-link owner@example.ru` on the server
+prints a one-time link (10 minutes, audited).
+
+## Deploy from Git
+
+[`templates/saas-template`](templates/saas-template) is the template repository
+([buildytech/saas-template](https://github.com/buildytech/saas-template)): `edition.json`, `VERSION`, `deploy.env`,
+`allowed_signers` and two thin workflows (`deploy`, `check-update`). `control-plane deploy` does the work:
+
+1. checks the edition (schema, compatibility table) and the license;
+2. with `security` hardware or max: the last commit of `edition.json` must be signed by a key in `allowed_signers`;
+3. downloads the release (or `--from DIR`), verifies `SHA256SUMS`, refuses a release newer than the license's updates;
+4. over SSH (stdin only, no secrets in argv): binary, edition, license, env file (0600; `--secrets-age` decrypts an
+   age file on the server);
+5. stops the service, snapshots `data/` and the replaced files to `backups/`, swaps, starts, checks health;
+6. on failure restores the snapshot and the previous files, starts again and fails the job. `--dry-run` prints the plan.
+
+`control-plane update check --current vX.Y.Z --channel stable|edge` reports a newer release.
+
 ## Test stands
 
 `scripts/box-stands.sh` starts saas-ru, saas-eu, a private-browser server, the test issuer, the edge and an ngrok tunnel on
@@ -67,6 +108,11 @@ one box; `scripts/e2e_stands.py` signs up (pocketbase and OIDC), pays through th
 and Go templ projects, lets Pi build a site through the gateway, publishes it and checks export, sleep and wake.
 
 ## Not done yet
+
+- Login providers are still set in `edition.json` (`auth.issuers`); adding them in the cabinet (owner only, audited) is
+  ADR 0004 work not started. Security levels: the field, validation and the signed-commit check exist; TOTP, FIDO2 and
+  TPM ceremonies do not.
+- Per-tenant own Cursor keys (extended, byok) are not wired into the cells: SaaS editions run Pi only.
 
 - Incus driver not run against a real Incus host; the box tests use the process driver.
 - Live payments: needs the shop keys (YooKassa shop id and secret, Robokassa passwords).

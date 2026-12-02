@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -66,7 +68,7 @@ D="$(cd "$(dirname "$0")/.." && pwd)"
 case "$1" in
 version) echo "control-plane ` + ver + `" ;;
 edition) exit 0 ;;
-health) [ ! -e "$D/unhealthy-` + ver + `" ] || { echo "not healthy" >&2; exit 1; }; echo healthy ;;
+health) [ ! -e "$D/unhealthy-` + ver + `" ] || { echo "not healthy" >&2; exit 1; }; echo '{"ok":true}' ;;
 esac
 `
 }
@@ -93,11 +95,23 @@ func TestDeployAndRollback(t *testing.T) {
 	}
 	t.Setenv("DEPLOY_SSH", ssh)
 	srv := filepath.Join(tmp, "srv")
+	// the "server" is healthy unless $srv/unhealthy-<version of the installed binary> exists
+	hs := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		bin, _ := os.ReadFile(filepath.Join(srv, "bin", "control-plane"))
+		_, rest, _ := strings.Cut(string(bin), `echo "control-plane `)
+		ver, _, _ := strings.Cut(rest, `"`)
+		if _, err := os.Stat(filepath.Join(srv, "unhealthy-"+ver)); err == nil || ver == "" {
+			http.Error(w, "down", http.StatusServiceUnavailable)
+			return
+		}
+		_, _ = w.Write([]byte(`{"ok":true}`))
+	}))
+	defer hs.Close()
 	var log bytes.Buffer
 	env := map[string]string{"VIBECHAT_CLOUDRU_KEY": "secret-value-1"}
 	base := Options{Edition: "../../examples/saas-ru.edition.json", Host: "box", User: "u", Port: 22, Arch: "amd64", Dir: srv,
 		Stop: "rm -f " + srv + "/running", Start: "cat " + srv + "/bin/control-plane | head -c 0; touch " + srv + "/running",
-		HealthURL: "http://x", HealthTimeout: time.Second, Keep: 2, Out: &log, AllowedSigners: "allowed_signers", RepoDir: ".",
+		HealthURL: hs.URL, HealthTimeout: 2 * time.Second, Keep: 2, Out: &log, AllowedSigners: "allowed_signers", RepoDir: ".",
 		Getenv: func(k string) string { return env[k] }}
 	o := base
 	o.From = release(t, "v1")
@@ -189,5 +203,18 @@ func TestSignedEditionCommits(t *testing.T) {
 	}
 	if !strings.Contains(log.String(), "signed by an allowed signer: ok") || !strings.Contains(log.String(), "dry run") {
 		t.Fatal(log.String())
+	}
+}
+
+func TestSettingsFile(t *testing.T) {
+	f := filepath.Join(t.TempDir(), "deploy.env")
+	_ = os.WriteFile(f, []byte("# comment\nDEPLOY_DIR=/srv/cp\nCP_DRIVER=process\n\nCP_HTTP=127.0.0.1:9000\n"), 0o644)
+	opts, set, err := loadSettings(f)
+	if err != nil || opts["DEPLOY_DIR"] != "/srv/cp" || len(set) != 2 || set[0] != "CP_DRIVER=process" {
+		t.Fatalf("%v %v %v", err, opts, set)
+	}
+	_ = os.WriteFile(f, []byte("not a setting\n"), 0o644)
+	if _, _, err := loadSettings(f); err == nil {
+		t.Fatal("bad line accepted")
 	}
 }
