@@ -26,6 +26,7 @@ const (
 	Applications = "applications"
 	Identities   = "identities"
 	OIDCClients  = "oidc_clients"
+	LoginLinks   = "login_links"
 )
 
 func text(name string, required bool) *core.TextField {
@@ -119,6 +120,9 @@ func specs() []spec {
 		{OIDCClients, func(a core.App) ([]core.Field, error) {
 			return r(a, text("issuer", true), text("client_id", true), hidden("client_secret"), text("redirect_uri", true))
 		}, [][4]string{{"idx_oidc_clients_issuer", "1", "issuer, redirect_uri", ""}}},
+		{LoginLinks, func(a core.App) ([]core.Field, error) {
+			return r(a, [3]string{"user", Users, "1"}, hidden("token_hash"), num("expires"), &core.BoolField{Name: "used"})
+		}, [][4]string{{"idx_login_links_hash", "1", "token_hash", ""}}},
 	}
 }
 

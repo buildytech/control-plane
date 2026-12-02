@@ -15,6 +15,7 @@ import (
 	"github.com/pocketbase/pocketbase/core"
 
 	"github.com/buildytech/control-plane/internal/auth"
+	"github.com/buildytech/control-plane/internal/secretbox"
 	"github.com/buildytech/control-plane/internal/store"
 )
 
@@ -40,7 +41,11 @@ func (s *Server) oidcClient(ctx context.Context, i int) (auth.Client, error) {
 	is := s.ed.Auth.Issuers[i]
 	redirect := s.redirectURI()
 	if rec, err := s.app.FindFirstRecordByFilter(store.OIDCClients, "issuer = {:i} && redirect_uri = {:r}", dbx.Params{"i": is.Issuer, "r": redirect}); err == nil {
-		c = auth.Client{Issuer: is.Issuer, ClientID: rec.GetString("client_id"), ClientSecret: rec.GetString("client_secret"), RedirectURI: redirect}
+		sec, err := secretbox.Open(s.cfg.MasterKey, rec.GetString("client_secret"))
+		if err != nil {
+			return auth.Client{}, err
+		}
+		c = auth.Client{Issuer: is.Issuer, ClientID: rec.GetString("client_id"), ClientSecret: sec, RedirectURI: redirect}
 	} else {
 		name := s.ed.Edition
 		if s.ed.Branding != nil {
@@ -54,7 +59,11 @@ func (s *Server) oidcClient(ctx context.Context, i int) (auth.Client, error) {
 		rec := core.NewRecord(col)
 		rec.Set("issuer", is.Issuer)
 		rec.Set("client_id", c.ClientID)
-		rec.Set("client_secret", c.ClientSecret)
+		sealed, err := secretbox.Seal(s.cfg.MasterKey, c.ClientSecret)
+		if err != nil {
+			return auth.Client{}, err
+		}
+		rec.Set("client_secret", sealed)
 		rec.Set("redirect_uri", redirect)
 		if err := s.app.Save(rec); err != nil {
 			return auth.Client{}, err

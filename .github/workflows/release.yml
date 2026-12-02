@@ -18,7 +18,7 @@ jobs:
         run: |
           mkdir dist
           for arch in amd64 arm64; do
-            CGO_ENABLED=0 GOOS=linux GOARCH=$arch go build -trimpath -ldflags "-s -w -X main.version=${GITHUB_REF_NAME}" -o dist/control-plane-linux-$arch ./cmd/control-plane
+            CGO_ENABLED=0 GOOS=linux GOARCH=$arch go build -trimpath -ldflags "-s -w -X main.version=${GITHUB_REF_NAME} -X main.released=$(git log -1 --format=%cs)" -o dist/control-plane-linux-$arch ./cmd/control-plane
           done
           cp scripts/install.sh dist/install.sh
           (cd dist && sha256sum control-plane-linux-* install.sh > SHA256SUMS)

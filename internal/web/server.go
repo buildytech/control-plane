@@ -25,6 +25,7 @@ import (
 	"github.com/buildytech/control-plane/internal/edition"
 	"github.com/buildytech/control-plane/internal/gateway"
 	"github.com/buildytech/control-plane/internal/ledger"
+	"github.com/buildytech/control-plane/internal/license"
 	"github.com/buildytech/control-plane/internal/store"
 )
 
@@ -40,6 +41,8 @@ type Config struct {
 	PiDir      string
 	SlugPrefix string // prefix of published slugs (unique across stands behind one edge)
 	Getenv     func(string) string
+	License    license.Effective // what the license allows (base mode when missing or invalid)
+	MasterKey  []byte            // encrypts secrets in the database (CP_MASTER_KEY)
 }
 
 // Server is the control plane.

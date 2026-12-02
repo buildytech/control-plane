@@ -5,13 +5,16 @@
 //	control-plane invite new [--approved] [note]  make an invite code (printed once; only its hash is stored);
 //	                                    --approved: the account skips manual review
 //	control-plane approve <email>       approve a user's application (manual moderation)
+//	control-plane admin login-link <email>  one-time emergency sign-in link (10 minutes), audited
 //	control-plane grant <email> <n>     operator credit grant (tests, goodwill), recorded in the ledger
 //	control-plane edge --listen A --stand name=label@addr[/home] ...  several stands behind one public test host
+//	control-plane license keygen|issue|verify  signed license files (ADR 0004)
+//	control-plane edition check [--license F] F | edition migrate [--write] F  compatibility table with hints; schema upgrades
 //	control-plane version
 //
 // Environment of serve: CP_EDITION (edition.json, required), CP_HTTP (127.0.0.1:8090), CP_DATA (./cp-data),
 // CP_PUBLIC_URL (https://<appDomain>), CP_DRIVER (process|incus), CP_SERVER_BIN (vibechat-server), CP_PI_DIR,
-// CP_PI_NODE, CP_SLUG_PREFIX, CP_INCUS_IMAGE, CP_INCUS_PROFILE, CP_SUPERUSER_EMAIL/CP_SUPERUSER_PASSWORD (optional),
+// CP_PI_NODE, CP_SLUG_PREFIX, CP_LICENSE (license.json; without a valid one: base mode), CP_MASTER_KEY, CP_INCUS_IMAGE, CP_INCUS_PROFILE, CP_SUPERUSER_EMAIL/CP_SUPERUSER_PASSWORD (optional),
 // the provider keys named by the edition's keyEnv, and the payment gateway's keys in live mode.
 package main
 
@@ -39,6 +42,8 @@ import (
 	"github.com/buildytech/control-plane/internal/edition"
 	"github.com/buildytech/control-plane/internal/install"
 	"github.com/buildytech/control-plane/internal/ledger"
+	"github.com/buildytech/control-plane/internal/license"
+	"github.com/buildytech/control-plane/internal/secretbox"
 	"github.com/buildytech/control-plane/internal/store"
 	"github.com/buildytech/control-plane/internal/web"
 )
@@ -66,12 +71,22 @@ func main() {
 		err = install.Main(args, os.Stdout)
 	case "invite", "approve", "grant":
 		err = admin(cmd, args)
+	case "admin":
+		if len(args) > 0 && args[0] == "login-link" {
+			err = admin("login-link", args[1:])
+		} else {
+			err = errors.New("usage: control-plane admin login-link <email>")
+		}
 	case "edge":
 		err = runEdge(args)
+	case "license":
+		err = licenseCmd(args)
+	case "edition":
+		err = editionCmd(args)
 	case "version", "--version":
 		fmt.Println("control-plane", version)
 	default:
-		err = fmt.Errorf("unknown command %q (serve, install, invite, approve, grant, edge, version)", cmd)
+		err = fmt.Errorf("unknown command %q (serve, install, invite, approve, grant, edge, license, edition, version)", cmd)
 	}
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "control-plane:", err)
@@ -117,6 +132,29 @@ func serve() error {
 	if err != nil {
 		return err
 	}
+	mk, derived, err := secretbox.Key(os.Getenv("CP_MASTER_KEY"), sec)
+	if err != nil {
+		return err
+	}
+	if derived {
+		log.Printf("CP_MASTER_KEY is not set: database secrets are encrypted with a key derived from %s (set CP_MASTER_KEY to keep the key apart from the data)", filepath.Join(dir, "secret"))
+	}
+	lic := license.Resolve(os.Getenv("CP_LICENSE"), ed.Branding.AppDomain, releasedAt())
+	if !lic.Base {
+		// The compatibility table decides whether the license fits the edition (tier, host); a mismatch is base mode.
+		if ps := edition.Check(ed, &edition.LicenseFacts{Tier: lic.Tier, Host: lic.Host}); len(ps) > 0 {
+			lic = license.BaseMode(ps.Err().Error())
+		}
+	}
+	if lic.Base {
+		log.Printf("license: BASE MODE (%s): one user, no paid content or updates", lic.Reason)
+	} else {
+		test := ""
+		if lic.Test {
+			test = ", TEST key"
+		}
+		log.Printf("license: %s, users %s, cursorSdk %s, features %v, updates until %s%s", lic.Tier, users(lic.MaxUsers), lic.CursorSdk, lic.Features, lic.UpdatesUntil.Format("2006-01-02"), test)
+	}
 	listen := env("CP_HTTP", "127.0.0.1:8090")
 	public := env("CP_PUBLIC_URL", "https://"+ed.Branding.AppDomain)
 	var drv cells.Driver
@@ -142,8 +180,11 @@ func serve() error {
 		s.Logs.MaxDays = 0
 		_ = se.App.Save(s)
 		srv, err = web.New(se.App, web.Config{Edition: ed, Secret: sec, Listen: listen, PublicURL: strings.TrimRight(public, "/"), DataDir: dir,
-			Driver: drv, PiNode: os.Getenv("CP_PI_NODE"), PiDir: os.Getenv("CP_PI_DIR"), SlugPrefix: env("CP_SLUG_PREFIX", ed.Contour), Getenv: os.Getenv})
+			Driver: drv, PiNode: os.Getenv("CP_PI_NODE"), PiDir: os.Getenv("CP_PI_DIR"), SlugPrefix: env("CP_SLUG_PREFIX", ed.Contour), Getenv: os.Getenv, License: lic, MasterKey: mk})
 		if err != nil {
+			return err
+		}
+		if err := srv.SealSecrets(); err != nil {
 			return err
 		}
 		if drv.Name() == "process" {
@@ -206,6 +247,21 @@ func admin(cmd string, args []string) error {
 			return err
 		}
 		fmt.Println(code)
+	case "login-link":
+		if len(args) != 1 {
+			return errors.New("usage: control-plane admin login-link <email>")
+		}
+		path, err := web.NewLoginLink(app, args[0])
+		if err != nil {
+			return err
+		}
+		base := os.Getenv("CP_PUBLIC_URL")
+		if base == "" {
+			if ed, err := edition.Load(os.Getenv("CP_EDITION")); err == nil && ed.Branding != nil {
+				base = "https://" + ed.Branding.AppDomain
+			}
+		}
+		fmt.Printf("%s%s\n(one-time, valid %s; written to the audit log)\n", strings.TrimRight(base, "/"), path, web.LoginLinkTTL)
 	case "approve":
 		if len(args) != 1 {
 			return errors.New("usage: control-plane approve <email>")

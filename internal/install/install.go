@@ -98,8 +98,40 @@ func EnvFile(ed *edition.Edition, prefix, driver, bin string) string {
 			b.WriteString("CP_ROBOKASSA_LOGIN=\nCP_ROBOKASSA_PASSWORD1=\nCP_ROBOKASSA_PASSWORD2=\nCP_ROBOKASSA_TEST=1\n")
 		}
 	}
+	fmt.Fprintf(&b, "\n# license (ADR 0004): without a valid one the control plane runs in base mode (one user)\nCP_LICENSE=%s\n", filepath.Join(prefix, "license.json"))
+	b.WriteString("# encrypts login provider client secrets in the database: 32 random bytes, base64 (openssl rand -base64 32)\nCP_MASTER_KEY=\n")
 	b.WriteString("\n# optional: the first PocketBase superuser (operators, on the machine only)\nCP_SUPERUSER_EMAIL=\nCP_SUPERUSER_PASSWORD=\n")
 	return b.String()
+}
+
+// SecretNames are the environment variables of an edition that hold secrets (deploy carries their values from CI).
+func SecretNames(ed *edition.Edition) []string {
+	var out []string
+	seen := map[string]bool{}
+	add := func(n string) {
+		if n != "" && !seen[n] {
+			seen[n] = true
+			out = append(out, n)
+		}
+	}
+	for _, p := range ed.Providers {
+		add(p.KeyEnv)
+	}
+	if ed.Billing != nil {
+		switch ed.Billing.Gateway {
+		case "yookassa":
+			add("CP_YOOKASSA_SHOP_ID")
+			add("CP_YOOKASSA_SECRET_KEY")
+		case "robokassa":
+			add("CP_ROBOKASSA_LOGIN")
+			add("CP_ROBOKASSA_PASSWORD1")
+			add("CP_ROBOKASSA_PASSWORD2")
+		}
+	}
+	add("CP_MASTER_KEY")
+	add("CP_SUPERUSER_EMAIL")
+	add("CP_SUPERUSER_PASSWORD")
+	return out
 }
 
 // Unit is the systemd unit.

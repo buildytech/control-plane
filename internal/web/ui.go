@@ -19,6 +19,7 @@ import (
 
 	"github.com/buildytech/control-plane/internal/auth"
 	"github.com/buildytech/control-plane/internal/ledger"
+	"github.com/buildytech/control-plane/internal/license"
 	"github.com/buildytech/control-plane/internal/store"
 )
 
@@ -47,10 +48,16 @@ func (s *Server) ui(w http.ResponseWriter, r *http.Request) {
 		return
 	case p == "healthz":
 		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write([]byte(`{"ok":true,"edition":` + strconv.Quote(s.ed.Edition) + `,"profile":` + strconv.Quote(s.ed.Profile) + `}`))
+		l := s.cfg.License
+		_, _ = w.Write([]byte(`{"ok":true,"edition":` + strconv.Quote(s.ed.Edition) + `,"profile":` + strconv.Quote(s.ed.Profile) +
+			`,"license":{"tier":` + strconv.Quote(l.Tier) + `,"base":` + strconv.FormatBool(l.Base) + `,"maxUsers":` + strconv.Itoa(l.MaxUsers) +
+			`,"test":` + strconv.FormatBool(l.Test) + `}}`))
 		return
 	case strings.HasPrefix(p, "legal/"):
 		s.legal(w, r, strings.TrimPrefix(p, "legal/"))
+		return
+	case p == "login-link":
+		s.loginLink(w, r)
 		return
 	case p == "login" && r.Method == http.MethodPost:
 		s.login(w, r)
@@ -164,6 +171,7 @@ type page struct {
 	Pocketbase           bool
 	Issuers              []string
 	Legal                []legalLink
+	License              license.Effective
 }
 
 type legalLink struct{ ID, Title string }
@@ -184,6 +192,7 @@ func (s *Server) base(r *http.Request, u, ws *core.Record, _ string) page {
 		}
 	}
 	pg.Legal = s.legalLinks()
+	pg.License = s.cfg.License
 	return pg
 }
 
@@ -263,6 +272,14 @@ func (s *Server) newUser(email, name, password string, inv *core.Record) (*core.
 		if err != nil {
 			return err
 		}
+		// The license limits the users of the installation (ADR 0004): regular and base mode allow one, the owner.
+		n, err := tx.CountRecords(store.Users)
+		if err != nil {
+			return err
+		}
+		if !s.cfg.License.AllowsAnotherUser(int(n)) {
+			return ErrLicenseUsers{Max: s.cfg.License.MaxUsers, Base: s.cfg.License.Base}
+		}
 		u := core.NewRecord(ucol)
 		u.SetEmail(email)
 		u.SetPassword(password)
@@ -307,6 +324,19 @@ func (s *Server) newUser(email, name, password string, inv *core.Record) (*core.
 		store.AuditLog(s.app, "", out.Id, "auth.signup", s.ed.Auth.Kind)
 	}
 	return out, err
+}
+
+// ErrLicenseUsers: the license allows no more users.
+type ErrLicenseUsers struct {
+	Max  int
+	Base bool
+}
+
+func (e ErrLicenseUsers) Error() string {
+	if e.Base {
+		return fmt.Sprintf("this installation runs without a valid license (base mode) and allows %d user", e.Max)
+	}
+	return fmt.Sprintf("the license of this installation (regular) allows %d user; more users need the extended license", e.Max)
 }
 
 // ---- questionnaire (manual moderation) ----

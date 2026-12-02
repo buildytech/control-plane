@@ -27,7 +27,7 @@ var tpl = template.Must(template.New("").Funcs(funcs).Parse(`
 {{if .User}}<span class="muted">{{.User.Email}}</span><form method="post" action="/_cp/logout"><button class="btn ghost sm">Sign out</button></form>{{end}}</div></header>
 <main class="wrap">{{if .Msg}}<div class="banner">{{.Msg}}</div>{{end}}{{end}}
 
-{{define "foot"}}</main><footer class="wrap muted small">{{range .Legal}}<a href="/_cp/legal/{{.ID}}">{{.Title}}</a> &middot; {{end}}edition {{.Name}}</footer></body></html>{{end}}
+{{define "foot"}}</main><footer class="wrap muted small">{{range .Legal}}<a href="/_cp/legal/{{.ID}}">{{.Title}}</a> &middot; {{end}}edition {{.Name}} &middot; {{if .License.Base}}base mode (no valid license){{else}}license {{.License.Tier}}{{if .License.Test}} (TEST){{end}}{{end}}</footer></body></html>{{end}}
 
 {{define "signin"}}{{template "head" .}}
 <section class="hero"><h1>Build sites with an AI agent, in your browser.</h1><p class="muted">Each workspace runs in its own isolated cell. Invite-only pilot.</p></section>
