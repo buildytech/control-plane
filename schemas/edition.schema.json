@@ -440,6 +440,23 @@
         "body": {
           "type": "object"
         },
+        "gigachat": {
+          "description": "Sber GigaChat API (its own OAuth: keyEnv holds the authorization key, scope picks the API contract; the Russian Trusted Root CA is built into vibechat-server). Private profiles only, keyEnv VIBECHAT_GIGACHAT_AUTH_KEY, jurisdiction ru.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "scope"
+          ],
+          "properties": {
+            "scope": {
+              "enum": [
+                "GIGACHAT_API_PERS",
+                "GIGACHAT_API_B2B",
+                "GIGACHAT_API_CORP"
+              ]
+            }
+          }
+        },
         "models": {
           "type": "array",
           "minItems": 1,

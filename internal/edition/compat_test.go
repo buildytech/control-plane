@@ -207,3 +207,44 @@ func TestBothRuntimes(t *testing.T) {
 		t.Fatalf("both: %v %+v", err, e)
 	}
 }
+
+func TestGigaChatProvider(t *testing.T) {
+	giga := map[string]any{
+		"id": "gigachat", "label": "GigaChat", "jurisdiction": "ru", "baseUrl": "https://api.giga.chat/v1",
+		"keyEnv": "VIBECHAT_GIGACHAT_AUTH_KEY", "gigachat": map[string]any{"scope": "GIGACHAT_API_PERS"},
+		"models": []any{map[string]any{"id": "gigachat-2-max", "label": "GigaChat 2 Max", "upstream": "GigaChat-2-Max", "contextWindow": 131072, "maxTokens": 8192}},
+	}
+	parse := func(profile string, mut func(p map[string]any)) error {
+		m := example(t, profile)
+		p := map[string]any{}
+		for k, v := range giga {
+			p[k] = v
+		}
+		mut(p)
+		m["contour"] = "ru"
+		m["dataRegion"] = "ru"
+		m["runtimes"] = []any{"pi"}
+		delete(m, "cursorSdk")
+		m["providers"] = []any{p}
+		raw, _ := json.Marshal(m)
+		_, err := Parse(raw)
+		return err
+	}
+	if err := parse("private-server", func(map[string]any) {}); err != nil {
+		t.Fatalf("private gigachat: %v", err)
+	}
+	for name, c := range map[string]struct {
+		profile string
+		mut     func(p map[string]any)
+	}{
+		"saas":         {"saas-ru", func(map[string]any) {}},
+		"key name":     {"private-server", func(p map[string]any) { p["keyEnv"] = "VIBECHAT_SBER_KEY" }},
+		"jurisdiction": {"private-server", func(p map[string]any) { p["jurisdiction"] = "eu" }},
+		"scope":        {"private-server", func(p map[string]any) { p["gigachat"] = map[string]any{"scope": "ANY"} }},
+		"extra field":  {"private-server", func(p map[string]any) { p["gigachat"] = map[string]any{"scope": "GIGACHAT_API_PERS", "ca": "x"} }},
+	} {
+		if err := parse(c.profile, c.mut); err == nil {
+			t.Errorf("%s: accepted", name)
+		}
+	}
+}

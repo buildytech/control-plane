@@ -42,8 +42,19 @@ type Provider struct {
 	Headers      map[string]string `json:"headers,omitempty"`
 	Quirks       json.RawMessage   `json:"quirks,omitempty"`
 	Body         json.RawMessage   `json:"body,omitempty"`
-	Models       []Model           `json:"models"`
+	// GigaChat marks Sber's GigaChat API (its own OAuth with the authorization key in KeyEnv): vibechat-server writes
+	// it as the contour's "gigachat" block. Private profiles only (compat rule gigachat-provider).
+	GigaChat *GigaChat `json:"gigachat,omitempty"`
+	Models   []Model   `json:"models"`
 }
+
+// GigaChat is the GigaChat API contract of a provider: GIGACHAT_API_PERS, GIGACHAT_API_B2B or GIGACHAT_API_CORP.
+type GigaChat struct {
+	Scope string `json:"scope"`
+}
+
+// GigaChatKeyEnv is the name of the GigaChat authorization key (vibechat-server's contour EnvGigaChatKey).
+const GigaChatKeyEnv = "VIBECHAT_GIGACHAT_AUTH_KEY"
 
 type Issuer struct {
 	Issuer       string `json:"issuer"`

@@ -27,7 +27,7 @@ flowchart LR
 
 | Part | Package | Notes |
 | --- | --- | --- |
-| Edition loader | `internal/edition`, `schemas/` | JSON Schema plus the compatibility table (profile x license tier, license host, RU contour, Cursor in SaaS; every rule has an id, an error and a hint), `security: basic|hardware|max`, `edition migrate`; fail-closed rules (RU contour: Pi and RU providers only, data in RU, YooKassa in RUB; EU: Robokassa). |
+| Edition loader | `internal/edition`, `schemas/` | JSON Schema plus the compatibility table (profile x license tier, license host, RU contour, Cursor in SaaS, Sber GigaChat (`providers[].gigachat.scope`, private profiles only, key `VIBECHAT_GIGACHAT_AUTH_KEY`); every rule has an id, an error and a hint), `security: basic|hardware|max`, `edition migrate`; fail-closed rules (RU contour: Pi and RU providers only, data in RU, YooKassa in RUB; EU: Robokassa). |
 | Sign-in | `internal/auth`, `internal/web` | `pocketbase` adapter (email and password, invite code, consent) and `oidc` adapter (any issuer in `auth.issuers[]`, client registered by RFC 7591 dynamic registration, PKCE, nonce). |
 | Moderation | `internal/web` | Invite-only sign-up, questionnaire, manual approval (`control-plane approve`), pre-approved invites. |
 | Workspaces, members, projects | `internal/web`, `internal/store` | Projects are created from the edition's templates inside the cell; plan limits (projects, members, sleep) from `plans[].limits`. |

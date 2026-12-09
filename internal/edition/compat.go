@@ -131,6 +131,28 @@ var rules = []rule{
 		}
 		return false, "", ""
 	}},
+	{"gigachat-provider", false, func(e *Edition, l *LicenseFacts) (bool, string, string) {
+		n := 0
+		for _, p := range e.Providers {
+			if p.GigaChat == nil {
+				continue
+			}
+			if n++; n > 1 {
+				return true, "providers: more than one GigaChat provider", "keep one provider with a gigachat block"
+			}
+			if e.SaaS() {
+				return true, fmt.Sprintf("providers.%s: GigaChat (its own OAuth) is not served by the provider gateway of %s", p.ID, e.Profile),
+					"use Cloud.ru GigaChat (OpenAI-compatible) on SaaS; Sber GigaChat is for private profiles"
+			}
+			if p.KeyEnv != GigaChatKeyEnv {
+				return true, fmt.Sprintf("providers.%s: the GigaChat authorization key is %s, not %s", p.ID, GigaChatKeyEnv, p.KeyEnv), "set keyEnv to " + GigaChatKeyEnv
+			}
+			if p.Jurisdiction != "ru" {
+				return true, fmt.Sprintf("providers.%s: GigaChat is of the ru jurisdiction", p.ID), "set jurisdiction to ru"
+			}
+		}
+		return false, "", ""
+	}},
 	{"oidc-issuers", false, func(e *Edition, l *LicenseFacts) (bool, string, string) {
 		if e.SaaS() && e.Auth != nil && e.Auth.Kind == "oidc" && len(e.Auth.Issuers) == 0 {
 			return true, "auth: oidc needs at least one issuer", "add an issuer, or use kind pocketbase and add providers in the cabinet after install"
