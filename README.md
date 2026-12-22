@@ -143,6 +143,19 @@ release), `--tls caddy|none`, `--dir`, `--keep`; `DEPLOY_STOP`, `DEPLOY_START` a
 (a private edition refuses them when they name the control plane). `--dry-run` checks the edition, the license, downloads
 and verifies both releases and prints the plan without touching the server.
 
+## Forge integrations (GitHub App, Webhooks, CI Checks)
+
+The control plane includes built-in, stdlib-only code forge integrations (`internal/forge`):
+
+- **GitHub App authentication**: RS256 JWT signing from a PKCS#1 or PKCS#8 RSA private key (`CP_GITHUB_APP_ID` + `CP_GITHUB_APP_PRIVATE_KEY_FILE` or `CP_GITHUB_APP_PRIVATE_KEY`), exchanging JWTs for short-lived, scope-narrowed installation access tokens with thread-safe in-memory caching and automatic refresh before expiry.
+- **Signed Webhook intake**:
+  - `POST /_cp/hooks/github` — verifies `X-Hub-Signature-256` (HMAC-SHA256, constant-time) with `CP_GITHUB_WEBHOOK_SECRET`, normalizes SDLC events (`issues`, `pull_request`, `pull_request_review`, `pull_request_review_comment`, `issue_comment`, `check_run`, `check_suite`, `workflow_run`), and deduplicates deliveries by `(provider, delivery_id)` in the PocketBase `forge_events` collection (fail-closed `503` if unconfigured, `401` on invalid signature, `200` on duplicate delivery, `202` on accepted new event).
+  - `POST /_cp/hooks/gitlab` — verifies GitLab and GitVerse webhooks via `X-Gitlab-Token` / `X-GitVerse-Token` or HMAC-SHA256 signature headers using `CP_GITLAB_WEBHOOK_SECRET`.
+- **Authenticated Control Plane Forge API**:
+  - `GET /_cp/api/forge/events` — lists recent normalized webhook events (filterable by `repo`, `provider`, `event_type`, `limit`).
+  - `GET /_cp/api/forge/checks?owner=...&repo=...&ref=...&installation_id=...` — queries live GitHub Check Runs and Commit Statuses using a scoped GitHub App installation token and returns a normalized `ChecksSummary` (`passed` | `failed` | `pending` | `unknown`).
+- Optional `CP_GITHUB_API_BASE` overrides the GitHub REST API base URL (for GitHub Enterprise Server or local testing).
+
 ## Test stands
 
 `scripts/box-stands.sh` starts saas-ru, saas-eu, a private-browser server, the test issuer, the edge and an ngrok tunnel on

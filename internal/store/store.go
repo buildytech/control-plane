@@ -27,6 +27,7 @@ const (
 	Identities   = "identities"
 	OIDCClients  = "oidc_clients"
 	LoginLinks   = "login_links"
+	ForgeEvents  = "forge_events"
 )
 
 func text(name string, required bool) *core.TextField {
@@ -123,6 +124,28 @@ func specs() []spec {
 		{LoginLinks, func(a core.App) ([]core.Field, error) {
 			return r(a, [3]string{"user", Users, "1"}, hidden("token_hash"), num("expires"), &core.BoolField{Name: "used"})
 		}, [][4]string{{"idx_login_links_hash", "1", "token_hash", ""}}},
+		{ForgeEvents, func(a core.App) ([]core.Field, error) {
+			return r(a,
+				text("delivery_id", true),
+				text("provider", true),
+				text("event_type", true),
+				text("action", false),
+				text("repo_full_name", false),
+				num("installation_id"),
+				text("ref", false),
+				text("head_sha", false),
+				num("pr_number"),
+				num("issue_number"),
+				text("check_name", false),
+				text("check_conclusion", false),
+				text("sender", false),
+				&core.DateField{Name: "received_at"},
+				text("raw_summary", false),
+			)
+		}, [][4]string{
+			{"idx_forge_events_delivery", "1", "provider, delivery_id", ""},
+			{"idx_forge_events_repo", "0", "repo_full_name", ""},
+		}},
 	}
 }
 

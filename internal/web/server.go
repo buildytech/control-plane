@@ -23,6 +23,7 @@ import (
 	"github.com/buildytech/control-plane/internal/billing"
 	"github.com/buildytech/control-plane/internal/cells"
 	"github.com/buildytech/control-plane/internal/edition"
+	"github.com/buildytech/control-plane/internal/forge"
 	"github.com/buildytech/control-plane/internal/gateway"
 	"github.com/buildytech/control-plane/internal/ledger"
 	"github.com/buildytech/control-plane/internal/license"
@@ -42,7 +43,10 @@ type Config struct {
 	SlugPrefix string // prefix of published slugs (unique across stands behind one edge)
 	Getenv     func(string) string
 	License    license.Effective // what the license allows (base mode when missing or invalid)
-	MasterKey  []byte            // encrypts secrets in the database (CP_MASTER_KEY)
+	MasterKey    []byte              // encrypts secrets in the database (CP_MASTER_KEY)
+	ForgeTokens  forge.TokenProvider // optional override for GitHub App token minting (defaults to CP_GITHUB_APP_*)
+	ForgeAPIBase string              // optional GitHub API base override (defaults to CP_GITHUB_API_BASE)
+	OnForgeEvent forge.EventHandler  // optional callback invoked on newly accepted forge webhook events
 }
 
 // Server is the control plane.
@@ -51,8 +55,9 @@ type Server struct {
 	app  core.App
 	ed   *edition.Edition
 	sess *auth.Sessions
-	pay  billing.Gateway
-	gw   *gateway.Gateway
+	pay         billing.Gateway
+	gw          *gateway.Gateway
+	forgeChecks *forge.ChecksClient
 
 	mu      sync.Mutex
 	wakeMu  map[string]*sync.Mutex
@@ -73,6 +78,26 @@ func New(app core.App, cfg Config) (*Server, error) {
 		s.pay = p
 	}
 	s.gw = &gateway.Gateway{Edition: cfg.Edition, Meter: meter{s}, Getenv: cfg.Getenv}
+	forgeTokens := cfg.ForgeTokens
+	if forgeTokens == nil {
+		appAuth, err := forge.NewGitHubAppFromEnv(cfg.Getenv)
+		if err != nil {
+			return nil, err
+		}
+		if appAuth != nil {
+			forgeTokens = appAuth
+		}
+	}
+	if forgeTokens != nil {
+		apiBase := strings.TrimSpace(cfg.ForgeAPIBase)
+		if apiBase == "" && cfg.Getenv != nil {
+			apiBase = strings.TrimSpace(cfg.Getenv("CP_GITHUB_API_BASE"))
+		}
+		s.forgeChecks = &forge.ChecksClient{
+			Tokens:  forgeTokens,
+			APIBase: apiBase,
+		}
+	}
 	return s, nil
 }
 
@@ -124,6 +149,8 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		s.gw.ServeHTTP(w, r)
 	case strings.HasPrefix(p, "/_cp/hooks/"):
 		s.webhook(w, r)
+	case strings.HasPrefix(p, "/_cp/api/forge/"):
+		s.forgeAPI(w, r)
 	case strings.HasPrefix(p, "/p/"):
 		s.published(w, r)
 	case p == "/_cp" || strings.HasPrefix(p, "/_cp/"):

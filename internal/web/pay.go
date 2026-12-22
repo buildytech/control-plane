@@ -128,6 +128,14 @@ func (s *Server) fakePay(w http.ResponseWriter, r *http.Request, u, ws *core.Rec
 // webhook: verify, store in the inbox (accepted), then apply; a failed apply stays in the inbox for the retry loop.
 func (s *Server) webhook(w http.ResponseWriter, r *http.Request) {
 	gw := strings.TrimPrefix(r.URL.Path, "/_cp/hooks/")
+	switch gw {
+	case "github":
+		s.forgeWebhookGitHub(w, r)
+		return
+	case "gitlab":
+		s.forgeWebhookGitLab(w, r)
+		return
+	}
 	if s.pay == nil || gw != s.pay.Name() || r.Method != http.MethodPost {
 		http.NotFound(w, r)
 		return
