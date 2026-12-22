@@ -17,6 +17,7 @@ import (
 	"github.com/buildytech/control-plane/internal/delivery"
 	"github.com/buildytech/control-plane/internal/forge"
 	"github.com/buildytech/control-plane/internal/store"
+	"github.com/buildytech/control-plane/internal/telemetry"
 )
 
 // DeliveryBindingDTO is the JSON representation of a forge_bindings record.
@@ -65,6 +66,25 @@ func (s *Server) ShutdownDelivery() {
 		s.deliveryCancel()
 	}
 	s.deliveryWG.Wait()
+	if s.telemetry != nil {
+		if err := s.telemetry.Close(); err != nil {
+			log.Printf("telemetry close: %v", err)
+		}
+	}
+}
+
+func (s *Server) emitTelemetry(ev telemetry.Event) {
+	if s.telemetry == nil {
+		return
+	}
+	if ev.OccurredAt.IsZero() {
+		ev.OccurredAt = time.Now().UTC()
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if err := s.telemetry.Emit(ctx, ev); err != nil {
+		log.Printf("telemetry emit %s: %v", ev.Name, err)
+	}
 }
 
 func (s *Server) handleForgeEventForDelivery(ev forge.DeliveryEvent, forgeEventID string) {
@@ -91,43 +111,65 @@ func (s *Server) handleForgeEventForDelivery(ev forge.DeliveryEvent, forgeEventI
 		return
 	}
 
+	_ = s.startDeliveryRun(binding, forgeEventID, repo, ev.Ref, ev.HeadSHA, ev.PRNumber, ev.IssueNumber, "forge:"+ev.Provider, dec)
+}
+
+func (s *Server) startDeliveryRun(
+	binding *core.Record,
+	eventRef, repo, ref, headSHA string,
+	prNum, issueNum int,
+	actor string,
+	dec delivery.Decision,
+) bool {
 	wsID := binding.GetString("workspace")
 	col, err := s.app.FindCollectionByNameOrId(store.DeliveryRuns)
 	if err != nil {
 		log.Printf("delivery: find collection: %v", err)
-		return
+		return false
 	}
 	runRec := core.NewRecord(col)
-	runRec.Set("forge_event_id", forgeEventID)
+	runRec.Set("forge_event_id", eventRef)
 	runRec.Set("repo_full_name", repo)
 	runRec.Set("workspace", wsID)
 	runRec.Set("cell_workspace_id", binding.GetString("cell_workspace_id"))
 	runRec.Set("trigger_kind", dec.Kind)
-	runRec.Set("ref", ev.Ref)
-	runRec.Set("head_sha", ev.HeadSHA)
-	runRec.Set("pr_number", ev.PRNumber)
-	runRec.Set("issue_number", ev.IssueNumber)
+	runRec.Set("ref", ref)
+	runRec.Set("head_sha", headSHA)
+	runRec.Set("pr_number", prNum)
+	runRec.Set("issue_number", issueNum)
 	runRec.Set("stage", delivery.StageIntake)
 	runRec.Set("status", delivery.StatusRunning)
 	runRec.Set("summary", dec.Reason)
 	if err := s.app.Save(runRec); err != nil {
 		log.Printf("delivery: save intake run: %v", err)
-		return
+		return false
 	}
-	store.AuditLog(s.app, wsID, "forge:"+ev.Provider, "delivery.intake", fmt.Sprintf("run=%s repo=%s trigger=%s", runRec.Id, repo, dec.Kind))
+	store.AuditLog(s.app, wsID, actor, "delivery.intake", fmt.Sprintf("run=%s repo=%s trigger=%s", runRec.Id, repo, dec.Kind))
 
 	runID := runRec.Id
 	bindingID := binding.Id
 	cellWSID := binding.GetString("cell_workspace_id")
 
+	s.emitTelemetry(telemetry.Event{
+		Name:          telemetry.EventDeliveryStarted,
+		WorkspaceID:   wsID,
+		DeliveryRunID: runID,
+		Repo:          repo,
+		Stage:         delivery.StageIntake,
+		Status:        delivery.StatusRunning,
+		Labels:        map[string]string{"trigger": dec.Kind},
+	})
+
 	s.deliveryWG.Add(1)
 	go func() {
 		defer s.deliveryWG.Done()
-		s.executeDeliveryRun(runID, bindingID, wsID, cellWSID, ev, dec)
+		s.executeDeliveryRun(runID, bindingID, wsID, cellWSID, repo, headSHA, dec)
 	}()
+	return true
 }
 
-func (s *Server) executeDeliveryRun(runID, bindingID, wsID, cellWSID string, ev forge.DeliveryEvent, dec delivery.Decision) {
+func (s *Server) executeDeliveryRun(runID, bindingID, wsID, cellWSID, repo, headSHA string, dec delivery.Decision) {
+	startedAt := time.Now()
 	runCtx, cancel := context.WithTimeout(s.deliveryCtx, 10*time.Minute)
 	defer cancel()
 
@@ -142,13 +184,13 @@ func (s *Server) executeDeliveryRun(runID, bindingID, wsID, cellWSID string, ev 
 
 	ws, err := s.app.FindRecordById(store.Workspaces, wsID)
 	if err != nil {
-		s.persistDeliveryFailure(runID, wsID, fmt.Errorf("workspace not found: %w", err))
+		s.persistDeliveryFailure(runID, wsID, repo, startedAt, fmt.Errorf("workspace not found: %w", err))
 		return
 	}
 
 	exec, err := s.deliveryExecutorFor(runCtx, ws)
 	if err != nil {
-		s.persistDeliveryFailure(runID, wsID, err)
+		s.persistDeliveryFailure(runID, wsID, repo, startedAt, err)
 		return
 	}
 
@@ -166,17 +208,45 @@ func (s *Server) executeDeliveryRun(runID, bindingID, wsID, cellWSID string, ev 
 
 	req := delivery.RunRequest{
 		CellWorkspaceID: cellWSID,
-		WorkspaceName:   sanitizeWorkspaceName(ev.RepoFullName),
+		WorkspaceName:   sanitizeWorkspaceName(repo),
 		Runtime:         runtime,
 		ModelID:         modelID,
-		SessionTitle:    fmt.Sprintf("%s: %s", dec.Kind, ev.RepoFullName),
+		SessionTitle:    fmt.Sprintf("%s: %s", dec.Kind, repo),
 		Prompt:          dec.Prompt,
-		Commit:          ev.HeadSHA,
+		Commit:          headSHA,
 		Gates:           s.cfg.DeliveryGates,
 	}
 
+	lastStage := delivery.StageIntake
+	verifyEmitted := false
 	finalState, runErr := (delivery.Pipeline{}).Execute(runCtx, exec, req, func(st delivery.RunState) {
 		s.persistDeliveryState(runID, bindingID, st)
+		if st.Stage != "" && st.Stage != lastStage {
+			lastStage = st.Stage
+			s.emitTelemetry(telemetry.Event{
+				Name:          telemetry.EventDeliveryStageChanged,
+				WorkspaceID:   wsID,
+				DeliveryRunID: runID,
+				Repo:          repo,
+				Stage:         st.Stage,
+				Status:        st.Status,
+				DurationMS:    time.Since(startedAt).Milliseconds(),
+				Labels:        map[string]string{"trigger": dec.Kind},
+			})
+		}
+		if st.VerifyStatus != "" && !verifyEmitted {
+			verifyEmitted = true
+			s.emitTelemetry(telemetry.Event{
+				Name:          telemetry.EventDeliveryVerifyFinished,
+				WorkspaceID:   wsID,
+				DeliveryRunID: runID,
+				Repo:          repo,
+				Stage:         delivery.StageVerify,
+				Status:        st.VerifyStatus,
+				DurationMS:    time.Since(startedAt).Milliseconds(),
+				Labels:        map[string]string{"trigger": dec.Kind},
+			})
+		}
 	})
 	if runErr != nil {
 		log.Printf("delivery run %s ended with %s: %v", runID, finalState.Stage, runErr)
@@ -185,6 +255,28 @@ func (s *Server) executeDeliveryRun(runID, bindingID, wsID, cellWSID string, ev 
 		store.AuditLog(s.app, wsID, "system", "delivery.awaiting_approval", fmt.Sprintf("run=%s session=%s verify=%s", runID, finalState.FactorySessionID, finalState.VerifyStatus))
 	} else if finalState.Stage == delivery.StageFailed {
 		store.AuditLog(s.app, wsID, "system", "delivery.failed", fmt.Sprintf("run=%s err=%s", runID, finalState.Error))
+		s.emitTelemetry(telemetry.Event{
+			Name:          telemetry.EventDeliveryFailed,
+			WorkspaceID:   wsID,
+			DeliveryRunID: runID,
+			Repo:          repo,
+			Stage:         delivery.StageFailed,
+			Status:        delivery.StatusFailed,
+			DurationMS:    time.Since(startedAt).Milliseconds(),
+			Labels:        map[string]string{"trigger": dec.Kind},
+			Attributes:    map[string]any{"error": finalState.Error},
+		})
+	} else if finalState.Stage == delivery.StageCanceled {
+		s.emitTelemetry(telemetry.Event{
+			Name:          telemetry.EventDeliveryCanceled,
+			WorkspaceID:   wsID,
+			DeliveryRunID: runID,
+			Repo:          repo,
+			Stage:         delivery.StageCanceled,
+			Status:        delivery.StatusCanceled,
+			DurationMS:    time.Since(startedAt).Milliseconds(),
+			Labels:        map[string]string{"trigger": dec.Kind},
+		})
 	}
 }
 
@@ -259,13 +351,15 @@ func (s *Server) persistDeliveryState(runID, bindingID string, st delivery.RunSt
 	_ = s.app.Save(rec)
 }
 
-func (s *Server) persistDeliveryFailure(runID, wsID string, err error) {
+func (s *Server) persistDeliveryFailure(runID, wsID, repo string, startedAt time.Time, err error) {
 	stage := delivery.StageFailed
 	status := delivery.StatusFailed
+	evName := telemetry.EventDeliveryFailed
 	msg := err.Error()
 	if errors.Is(err, context.Canceled) {
 		stage = delivery.StageCanceled
 		status = delivery.StatusCanceled
+		evName = telemetry.EventDeliveryCanceled
 		msg = "canceled"
 	}
 	s.persistDeliveryState(runID, "", delivery.RunState{
@@ -274,6 +368,16 @@ func (s *Server) persistDeliveryFailure(runID, wsID string, err error) {
 		Error:  msg,
 	})
 	store.AuditLog(s.app, wsID, "system", "delivery."+stage, fmt.Sprintf("run=%s err=%s", runID, msg))
+	s.emitTelemetry(telemetry.Event{
+		Name:          evName,
+		WorkspaceID:   wsID,
+		DeliveryRunID: runID,
+		Repo:          repo,
+		Stage:         stage,
+		Status:        status,
+		DurationMS:    time.Since(startedAt).Milliseconds(),
+		Attributes:    map[string]any{"error": msg},
+	})
 }
 
 func (s *Server) userWorkspaceIDs(u *core.Record) []string {
@@ -541,6 +645,15 @@ func (s *Server) handleApproveDeliveryRun(w http.ResponseWriter, _ *http.Request
 		return
 	}
 	store.AuditLog(s.app, wsID, approver, "delivery.approve", fmt.Sprintf("run=%s repo=%s", rec.Id, rec.GetString("repo_full_name")))
+	s.emitTelemetry(telemetry.Event{
+		Name:          telemetry.EventDeliveryApproved,
+		WorkspaceID:   wsID,
+		DeliveryRunID: rec.Id,
+		Repo:          rec.GetString("repo_full_name"),
+		Stage:         delivery.StageApproved,
+		Status:        delivery.StatusApproved,
+		Attributes:    map[string]any{"approvedBy": approver},
+	})
 	writeJSON(w, http.StatusOK, map[string]any{"run": runToDTO(rec)})
 }
 
@@ -579,6 +692,15 @@ func (s *Server) handleCancelDeliveryRun(w http.ResponseWriter, _ *http.Request,
 		return
 	}
 	store.AuditLog(s.app, wsID, actor, "delivery.cancel", fmt.Sprintf("run=%s repo=%s", rec.Id, rec.GetString("repo_full_name")))
+	s.emitTelemetry(telemetry.Event{
+		Name:          telemetry.EventDeliveryCanceled,
+		WorkspaceID:   wsID,
+		DeliveryRunID: rec.Id,
+		Repo:          rec.GetString("repo_full_name"),
+		Stage:         delivery.StageCanceled,
+		Status:        delivery.StatusCanceled,
+		Attributes:    map[string]any{"canceledBy": actor},
+	})
 	writeJSON(w, http.StatusOK, map[string]any{"run": runToDTO(rec)})
 }
 

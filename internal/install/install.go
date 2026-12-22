@@ -106,6 +106,7 @@ func EnvFile(ed *edition.Edition, prefix, driver, bin string) string {
 	fmt.Fprintf(&b, "\n# license (ADR 0004): without a valid one the control plane runs in base mode (one user)\nCP_LICENSE=%s\n", filepath.Join(prefix, "license.json"))
 	b.WriteString("# encrypts login provider client secrets in the database: 32 random bytes, base64 (openssl rand -base64 32)\nCP_MASTER_KEY=\n")
 	b.WriteString("\n# optional: forge integrations (GitHub App auth, signed webhooks, Forge CI checks)\nCP_GITHUB_APP_ID=\nCP_GITHUB_APP_PRIVATE_KEY_FILE=\nCP_GITHUB_WEBHOOK_SECRET=\nCP_GITLAB_WEBHOOK_SECRET=\nCP_GITHUB_API_BASE=\n")
+	b.WriteString("\n# optional: vendor-agnostic signal intake and neutral telemetry sink (ADR-0002)\nCP_SIGNAL_WEBHOOK_SECRET=\nCP_SIGNAL_MIN_SEVERITY=high\nCP_TELEMETRY_SINK=none\nCP_TELEMETRY_URL=\nCP_TELEMETRY_SECRET=\nCP_TELEMETRY_PATH=\n")
 	b.WriteString("\n# optional: the first PocketBase superuser (operators, on the machine only)\nCP_SUPERUSER_EMAIL=\nCP_SUPERUSER_PASSWORD=\n")
 	return b.String()
 }

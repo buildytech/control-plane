@@ -175,6 +175,22 @@ Signed Forge webhook events persisted in `forge_events` automatically feed the D
   - `POST /_cp/api/delivery/runs/{id}/approve` — human approval gate (`awaiting_approval` → `approved`, audited).
   - `POST /_cp/api/delivery/runs/{id}/cancel` — cancel a non-terminal run (`→ canceled`, audited).
 
+## Agnostic Plugin Contracts (ADR-0002)
+
+Dependencies flow strictly downward (`External Adapters/Plugins -> Control Plane -> Execution Plane`);
+`buildytech/factory` has zero knowledge of `buildytech/control-plane`, and core Control Plane avoids vendor,
+stack, or KPI lock-in through three canonical contracts (see `docs/adr/0002-agnostic-plugin-contracts-and-layer-isolation.md`):
+
+- **Signal Intake (`spec/signal-envelope.schema.json`, `internal/signals`)**:
+  - `POST /_cp/hooks/signals/{adapter}` — verifies signatures against `CP_SIGNAL_WEBHOOK_SECRET` (fail-closed `503` when unset, `401` on invalid signature), normalizes payloads into `SignalEnvelope`, deduplicates by `(source, delivery_id)`, and triggers `signal_remediation` Delivery Line runs when `kind` is `incident`/`anomaly`/`threshold`, severity meets `CP_SIGNAL_MIN_SEVERITY` (default `high`), and `targetRepo` is bound in `forge_bindings`.
+  - Ships with the vendor-neutral `canonical` adapter (HMAC-SHA256 via `X-Signal-Signature-256` or `X-Factory-Signature-256`, accepting raw `SignalEnvelope` JSON or CloudEvents v1.0 JSON). Additional adapters register in `signals.Registry` without modifying core.
+  - `GET /_cp/api/signals` — session-authenticated query endpoint filterable by `source`, `repo`, `kind`, `severity`, and `limit`.
+- **MCP Context Registry (`spec/context-provider.schema.json`, `internal/contextreg`)**:
+  - `GET /_cp/api/context/providers`, `POST /_cp/api/context/providers`, `DELETE /_cp/api/context/providers/{id}` — workspace-scoped MCP endpoint registrations defaulting to `readOnly: true`, explicit egress host allowlists, and secret reference names only (`authSecretRef`, never raw secrets or URL credentials).
+- **Neutral Telemetry Sinks (`spec/telemetry-event.schema.json`, `internal/telemetry`)**:
+  - Delivery Line emits neutral lifecycle events (`delivery.started`, `delivery.stage_changed`, `delivery.verify_finished`, `delivery.approved`, `delivery.canceled`, `delivery.failed`) without imposing any metrics stack or KPI framework.
+  - Configured via `CP_TELEMETRY_SINK` (`none` | `jsonl` | `webhook` | `otlp-http`), `CP_TELEMETRY_URL`, `CP_TELEMETRY_SECRET`, and `CP_TELEMETRY_PATH`.
+
 ## Test stands
 
 `scripts/box-stands.sh` starts saas-ru, saas-eu, a private-browser server, the test issuer, the edge and an ngrok tunnel on

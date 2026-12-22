@@ -29,7 +29,9 @@ const (
 	LoginLinks   = "login_links"
 	ForgeEvents   = "forge_events"
 	ForgeBindings = "forge_bindings"
-	DeliveryRuns  = "delivery_runs"
+	DeliveryRuns     = "delivery_runs"
+	Signals          = "signals"
+	ContextProviders = "context_providers"
 )
 
 func text(name string, required bool) *core.TextField {
@@ -186,6 +188,40 @@ func specs() []spec {
 		}, [][4]string{
 			{"idx_delivery_runs_ws", "0", "workspace", ""},
 			{"idx_delivery_runs_repo", "0", "repo_full_name", ""},
+		}},
+		{Signals, func(a core.App) ([]core.Field, error) {
+			return r(a,
+				text("delivery_id", true),
+				text("source", true),
+				text("adapter", true),
+				text("kind", true),
+				text("severity", true),
+				text("target_repo", false),
+				text("service", false),
+				text("fingerprint", true),
+				text("summary", true),
+				json("attributes_json"),
+				json("links_json"),
+				&core.DateField{Name: "occurred_at"},
+				&core.DateField{Name: "received_at"},
+			)
+		}, [][4]string{
+			{"idx_signals_delivery", "1", "source, delivery_id", ""},
+			{"idx_signals_fingerprint", "0", "source, fingerprint", ""},
+		}},
+		{ContextProviders, func(a core.App) ([]core.Field, error) {
+			return r(a,
+				[3]string{"workspace", Workspaces, "1"},
+				text("name", true),
+				text("url", true),
+				json("egress_hosts_json"),
+				json("allowed_tools_json"),
+				&core.BoolField{Name: "read_only"},
+				text("auth_secret_ref", false),
+				&core.BoolField{Name: "enabled"},
+			)
+		}, [][4]string{
+			{"idx_context_providers_ws_name", "1", "workspace, name", ""},
 		}},
 	}
 }

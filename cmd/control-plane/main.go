@@ -20,6 +20,8 @@
 // CP_PI_NODE, CP_SLUG_PREFIX, CP_LICENSE (license.json; without a valid one: base mode), CP_MASTER_KEY, CP_INCUS_IMAGE, CP_INCUS_PROFILE, CP_SUPERUSER_EMAIL/CP_SUPERUSER_PASSWORD (optional),
 // CP_GITHUB_APP_ID, CP_GITHUB_APP_PRIVATE_KEY / CP_GITHUB_APP_PRIVATE_KEY_FILE, CP_GITHUB_WEBHOOK_SECRET,
 // CP_GITLAB_WEBHOOK_SECRET, CP_GITHUB_API_BASE (optional forge integrations),
+// CP_SIGNAL_WEBHOOK_SECRET, CP_SIGNAL_MIN_SEVERITY (optional agnostic signal intake),
+// CP_TELEMETRY_SINK (none|jsonl|webhook|otlp-http), CP_TELEMETRY_URL, CP_TELEMETRY_SECRET, CP_TELEMETRY_PATH (optional telemetry),
 // the provider keys named by the edition's keyEnv, and the payment gateway's keys in live mode.
 package main
 

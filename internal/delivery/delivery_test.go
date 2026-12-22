@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/buildytech/control-plane/internal/forge"
+	"github.com/buildytech/control-plane/internal/signals"
 )
 
 func TestEvaluatePolicy(t *testing.T) {
@@ -283,5 +284,44 @@ func TestPipelineExecute_CodeErrorAndCancel(t *testing.T) {
 	}, nil)
 	if !errors.Is(err2, context.Canceled) || st2.Stage != StageCanceled {
 		t.Fatalf("expected canceled stage, got st=%+v err=%v", st2, err2)
+	}
+}
+
+func TestEvaluateSignal(t *testing.T) {
+	sig := signals.SignalEnvelope{
+		ID:          "sig-1",
+		Source:      "monitor.prod",
+		Kind:        signals.KindIncident,
+		Severity:    signals.SeverityCritical,
+		TargetRepo:  "buildytech/app",
+		Service:     "billing-api",
+		Fingerprint: "billing-5xx",
+		Summary:     "5xx spike on /charge",
+		Links:       []string{"https://runbook.example/billing"},
+	}
+	dec, ok := EvaluateSignal(sig, "high")
+	if !ok || !dec.Trigger || dec.Kind != TriggerSignalRemediation {
+		t.Fatalf("expected signal_remediation trigger, got ok=%v dec=%+v", ok, dec)
+	}
+
+	// Below minimum severity.
+	lowSig := sig
+	lowSig.Severity = signals.SeverityMedium
+	if dec, ok := EvaluateSignal(lowSig, "high"); ok || dec.Trigger {
+		t.Fatalf("expected medium severity ignored when min=high, got %+v", dec)
+	}
+
+	// Non-remediation kind.
+	changeSig := sig
+	changeSig.Kind = signals.KindChange
+	if dec, ok := EvaluateSignal(changeSig, "high"); ok || dec.Trigger {
+		t.Fatalf("expected change kind ignored, got %+v", dec)
+	}
+
+	// Missing targetRepo.
+	noRepo := sig
+	noRepo.TargetRepo = ""
+	if dec, ok := EvaluateSignal(noRepo, "high"); ok || dec.Trigger {
+		t.Fatalf("expected missing targetRepo ignored, got %+v", dec)
 	}
 }

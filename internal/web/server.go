@@ -28,7 +28,9 @@ import (
 	"github.com/buildytech/control-plane/internal/gateway"
 	"github.com/buildytech/control-plane/internal/ledger"
 	"github.com/buildytech/control-plane/internal/license"
+	"github.com/buildytech/control-plane/internal/signals"
 	"github.com/buildytech/control-plane/internal/store"
+	"github.com/buildytech/control-plane/internal/telemetry"
 )
 
 // Config is everything the server needs besides the PocketBase app.
@@ -51,7 +53,10 @@ type Config struct {
 	DeliveryRuntime  string                                                        // optional agent runtime override for Delivery Line runs
 	DeliveryModel    string                                                        // optional model id override for Delivery Line runs
 	DeliveryGates    []string                                                      // optional verification gates override for Delivery Line runs
-	DeliveryExecutor func(ctx context.Context, ws *core.Record) (delivery.Executor, error) // optional executor factory (defaults to waking the workspace cell)
+	DeliveryExecutor  func(ctx context.Context, ws *core.Record) (delivery.Executor, error) // optional executor factory (defaults to waking the workspace cell)
+	SignalRegistry    *signals.Registry // optional signal adapter registry (defaults to signals.DefaultRegistry())
+	SignalMinSeverity string            // optional minimum severity for signal remediation (defaults to CP_SIGNAL_MIN_SEVERITY or "high")
+	TelemetrySink     telemetry.Sink    // optional neutral lifecycle telemetry sink (defaults to telemetry.FromEnv)
 }
 
 // Server is the control plane.
@@ -63,6 +68,8 @@ type Server struct {
 	pay         billing.Gateway
 	gw          *gateway.Gateway
 	forgeChecks *forge.ChecksClient
+	signals     *signals.Registry
+	telemetry   telemetry.Sink
 
 	mu             sync.Mutex
 	wakeMu         map[string]*sync.Mutex
@@ -117,6 +124,20 @@ func New(app core.App, cfg Config) (*Server, error) {
 			Tokens:  forgeTokens,
 			APIBase: apiBase,
 		}
+	}
+	if cfg.SignalRegistry != nil {
+		s.signals = cfg.SignalRegistry
+	} else {
+		s.signals = signals.DefaultRegistry()
+	}
+	if cfg.TelemetrySink != nil {
+		s.telemetry = cfg.TelemetrySink
+	} else {
+		sink, err := telemetry.FromEnv(cfg.Getenv)
+		if err != nil {
+			return nil, err
+		}
+		s.telemetry = sink
 	}
 	return s, nil
 }
@@ -173,6 +194,10 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		s.forgeAPI(w, r)
 	case strings.HasPrefix(p, "/_cp/api/delivery/"):
 		s.deliveryAPI(w, r)
+	case p == "/_cp/api/signals" || strings.HasPrefix(p, "/_cp/api/signals/"):
+		s.signalsAPI(w, r)
+	case p == "/_cp/api/context/providers" || strings.HasPrefix(p, "/_cp/api/context/providers/"):
+		s.contextProvidersAPI(w, r)
 	case strings.HasPrefix(p, "/p/"):
 		s.published(w, r)
 	case p == "/_cp" || strings.HasPrefix(p, "/_cp/"):

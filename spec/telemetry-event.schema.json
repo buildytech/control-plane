@@ -1,0 +1,61 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://buildytech.dev/spec/control-plane/telemetry-event.schema.json",
+  "title": "TelemetryEvent",
+  "description": "Vendor- and metric-agnostic lifecycle event emitted by the Control Plane to pluggable TelemetrySink adapters.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "name",
+    "occurredAt"
+  ],
+  "properties": {
+    "name": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128,
+      "description": "Dot-separated lifecycle event name (for example, delivery.started, delivery.stage_changed, delivery.verify_finished, delivery.approved, delivery.canceled, delivery.failed)."
+    },
+    "occurredAt": {
+      "type": "string",
+      "format": "date-time",
+      "description": "RFC 3339 UTC timestamp when the event occurred."
+    },
+    "workspaceId": {
+      "type": "string",
+      "maxLength": 128
+    },
+    "deliveryRunId": {
+      "type": "string",
+      "maxLength": 128
+    },
+    "repo": {
+      "type": "string",
+      "maxLength": 256
+    },
+    "stage": {
+      "type": "string",
+      "maxLength": 64
+    },
+    "status": {
+      "type": "string",
+      "maxLength": 64
+    },
+    "durationMs": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "labels": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "string"
+      },
+      "description": "Low-cardinality string tags."
+    },
+    "attributes": {
+      "type": "object",
+      "additionalProperties": true,
+      "description": "Arbitrary structured event attributes."
+    }
+  }
+}

@@ -9,13 +9,15 @@ import (
 	"strings"
 
 	"github.com/buildytech/control-plane/internal/forge"
+	"github.com/buildytech/control-plane/internal/signals"
 )
 
 // Trigger kinds supported by the Delivery Line policy evaluator.
 const (
 	TriggerCIAutofix   = "ci_autofix"
 	TriggerPRReviewFix = "pr_review_fix"
-	TriggerIssueIntake = "issue_intake"
+	TriggerIssueIntake       = "issue_intake"
+	TriggerSignalRemediation = "signal_remediation"
 )
 
 // PolicyOptions mirrors the per-repository automation flags in forge_bindings.
@@ -241,4 +243,48 @@ func fallbackSender(sender string) string {
 		return "reviewer"
 	}
 	return sender
+}
+
+// EvaluateSignal decides whether a canonical SignalEnvelope should trigger a
+// signal_remediation Delivery Line run. It activates for incident, anomaly, and
+// threshold signals at or above minSeverity (default "high") that name a targetRepo.
+func EvaluateSignal(sig signals.SignalEnvelope, minSeverity string) (Decision, bool) {
+	kind := strings.ToLower(strings.TrimSpace(sig.Kind))
+	switch kind {
+	case signals.KindIncident, signals.KindAnomaly, signals.KindThreshold:
+		// eligible
+	default:
+		return Decision{Reason: "signal kind does not trigger remediation"}, false
+	}
+
+	minSev := strings.ToLower(strings.TrimSpace(minSeverity))
+	if !signals.IsValidSeverity(minSev) {
+		minSev = signals.SeverityHigh
+	}
+	if !signals.SeverityAtLeast(sig.Severity, minSev) {
+		return Decision{Reason: fmt.Sprintf("signal severity %q below minimum %q", sig.Severity, minSev)}, false
+	}
+
+	repo := strings.TrimSpace(sig.TargetRepo)
+	if repo == "" || !strings.Contains(repo, "/") {
+		return Decision{Reason: "signal has no targetRepo in owner/repo format"}, false
+	}
+
+	var b strings.Builder
+	fmt.Fprintf(&b, "Operational %s (%s severity) from %s affecting %s", kind, sig.Severity, sig.Source, repo)
+	if svc := strings.TrimSpace(sig.Service); svc != "" {
+		fmt.Fprintf(&b, " (service: %s)", svc)
+	}
+	fmt.Fprintf(&b, " [fingerprint=%s]: %s. Diagnose the root cause, implement the minimal safe fix, run verification harness, and prepare changes for human review.", sig.Fingerprint, strings.TrimSpace(sig.Summary))
+	if len(sig.Links) > 0 {
+		fmt.Fprintf(&b, " References: %s", strings.Join(sig.Links, ", "))
+	}
+
+	dec := Decision{
+		Trigger: true,
+		Kind:    TriggerSignalRemediation,
+		Reason:  fmt.Sprintf("%s %s from %s (%s)", sig.Severity, kind, sig.Source, sig.Fingerprint),
+		Prompt:  b.String(),
+	}
+	return dec, true
 }

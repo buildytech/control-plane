@@ -1,0 +1,94 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://buildytech.dev/spec/control-plane/signal-envelope.schema.json",
+  "title": "SignalEnvelope",
+  "description": "Vendor- and stack-agnostic operational signal contract accepted by the Control Plane.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "id",
+    "source",
+    "kind",
+    "severity",
+    "fingerprint",
+    "summary",
+    "occurredAt"
+  ],
+  "properties": {
+    "id": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 256,
+      "description": "Unique delivery or event identifier scoped to the signal source."
+    },
+    "source": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 256,
+      "description": "Logical producer identifier (URI, service name, or adapter-defined source)."
+    },
+    "kind": {
+      "type": "string",
+      "enum": [
+        "incident",
+        "anomaly",
+        "threshold",
+        "change",
+        "custom"
+      ],
+      "description": "Canonical signal classification."
+    },
+    "severity": {
+      "type": "string",
+      "enum": [
+        "critical",
+        "high",
+        "medium",
+        "low",
+        "info"
+      ],
+      "description": "Canonical severity level."
+    },
+    "targetRepo": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$",
+      "description": "Optional target repository in owner/repo format for Delivery Line routing."
+    },
+    "service": {
+      "type": "string",
+      "maxLength": 256,
+      "description": "Optional logical service or component name."
+    },
+    "fingerprint": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 512,
+      "description": "Stable correlation key for grouping related signal occurrences."
+    },
+    "summary": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 2000,
+      "description": "Human-readable description of the signal."
+    },
+    "attributes": {
+      "type": "object",
+      "additionalProperties": true,
+      "description": "Arbitrary producer-defined structured metadata."
+    },
+    "links": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "format": "uri",
+        "maxLength": 2048
+      },
+      "description": "Optional reference URLs (runbooks, traces, logs, dashboards)."
+    },
+    "occurredAt": {
+      "type": "string",
+      "format": "date-time",
+      "description": "RFC 3339 timestamp when the signal occurred."
+    }
+  }
+}

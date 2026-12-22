@@ -1,0 +1,74 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://buildytech.dev/spec/control-plane/context-provider.schema.json",
+  "title": "ContextProvider",
+  "description": "Declarative MCP context provider registration for workspace-scoped org context.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "name",
+    "url"
+  ],
+  "properties": {
+    "id": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128,
+      "description": "Control Plane record identifier."
+    },
+    "workspaceId": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128,
+      "description": "Owning workspace identifier."
+    },
+    "name": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128,
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$",
+      "description": "Unique provider name within the workspace."
+    },
+    "url": {
+      "type": "string",
+      "format": "uri",
+      "maxLength": 2048,
+      "description": "MCP endpoint URL (https:// or loopback http://; embedded credentials forbidden)."
+    },
+    "egressHosts": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 255
+      },
+      "uniqueItems": true,
+      "description": "Explicit egress host allowlist; defaults to the URL hostname when omitted."
+    },
+    "allowedTools": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 128
+      },
+      "uniqueItems": true,
+      "description": "Optional allowlist of MCP tool names exposed to agent sessions."
+    },
+    "readOnly": {
+      "type": "boolean",
+      "default": true,
+      "description": "Enforces read-only tool posture by default."
+    },
+    "authSecretRef": {
+      "type": "string",
+      "pattern": "^[A-Za-z_][A-Za-z0-9_.:-]{0,127}$",
+      "description": "Reference name of an external secret; raw secret values are never stored."
+    },
+    "enabled": {
+      "type": "boolean",
+      "default": true,
+      "description": "Whether the provider is active for new sessions."
+    }
+  }
+}

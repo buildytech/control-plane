@@ -136,6 +136,10 @@ func (s *Server) webhook(w http.ResponseWriter, r *http.Request) {
 		s.forgeWebhookGitLab(w, r)
 		return
 	}
+	if strings.HasPrefix(gw, "signals/") {
+		s.signalWebhook(w, r, strings.TrimPrefix(gw, "signals/"))
+		return
+	}
 	if s.pay == nil || gw != s.pay.Name() || r.Method != http.MethodPost {
 		http.NotFound(w, r)
 		return
