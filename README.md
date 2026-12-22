@@ -4,8 +4,9 @@ The SaaS control plane of VibeChat editions: one Go binary with PocketBase insid
 [ADR 0003 "Editions"](https://github.com/buildytech/vibechat-desktop/blob/main/docs/adr/0003-editions.md) and is measured
 against the pilot [SLOs](https://github.com/buildytech/vibechat-desktop/blob/main/docs/slo.md).
 
-One client, many hosts: every workspace gets its own **cell**, an unchanged single-user `vibechat-server` (Studio,
-`/runtime/v1` seam, Pi agent, preview). The control plane only decides who may reach which cell, holds the money and
+One client, many hosts: every workspace gets its own **cell**, a standalone `factory-server` Execution Plane instance
+(`/v1/*` HTTP/SSE and MCP contract, isolated agent sandboxes, verification harness). The control plane decides who may
+reach which cell, injects the cell's Bearer host token on the loopback hop, holds the money and
 the provider keys, and meters usage. Editions are described by an `edition.json` made in the
 [configurator](https://buildytech.github.io/configurator/). The JSON Schemas of `edition.json` and `license.json` are
 published here in [`schemas/`](schemas/) (the one source; the configurator vendors a pinned copy), and the rules a
@@ -15,8 +16,8 @@ schema cannot express are one compatibility table, `internal/edition/compat.go` 
 flowchart LR
   B[Browser] -->|https| CP[control-plane]
   CP -->|/_cp: accounts, credits, payments, projects| PB[(PocketBase)]
-  CP -->|proxy, ticket sign-in| C1[cell: vibechat-server]
-  CP -->|proxy| C2[cell: vibechat-server]
+  CP -->|proxy, Bearer host token (/v1/*)| C1[cell: factory-server]
+  CP -->|proxy (/v1/*)| C2[cell: factory-server]
   C1 -->|/gw/provider/v1, per-cell token| GW[gateway in control-plane]
   C2 --> GW
   GW -->|operator key, metering| P[(GigaChat, Yandex, OpenRouter, xAI)]
@@ -49,7 +50,7 @@ flowchart LR
 ```sh
 go build -o control-plane ./cmd/control-plane
 export CP_EDITION=./edition.json CP_DATA=./cp-data CP_HTTP=127.0.0.1:8090 CP_PUBLIC_URL=https://app.example.ru
-export CP_DRIVER=process CP_SERVER_BIN=/usr/local/bin/vibechat-server CP_PI_DIR=/opt/pi
+export CP_DRIVER=process CP_SERVER_BIN=/usr/local/bin/factory-server CP_PI_DIR=/opt/pi
 export VIBECHAT_CLOUDRU_KEY=...   # the provider keys named by the edition's keyEnv
 ./control-plane serve
 ./control-plane invite new            # one invite code (only its hash is stored)

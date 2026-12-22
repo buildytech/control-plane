@@ -16,7 +16,7 @@
 //	control-plane version
 //
 // Environment of serve: CP_EDITION (edition.json, required), CP_HTTP (127.0.0.1:8090), CP_DATA (./cp-data),
-// CP_PUBLIC_URL (https://<appDomain>), CP_DRIVER (process|incus), CP_SERVER_BIN (vibechat-server), CP_PI_DIR,
+// CP_PUBLIC_URL (https://<appDomain>), CP_DRIVER (process|incus), CP_SERVER_BIN (factory-server), CP_PI_DIR,
 // CP_PI_NODE, CP_SLUG_PREFIX, CP_LICENSE (license.json; without a valid one: base mode), CP_MASTER_KEY, CP_INCUS_IMAGE, CP_INCUS_PROFILE, CP_SUPERUSER_EMAIL/CP_SUPERUSER_PASSWORD (optional),
 // the provider keys named by the edition's keyEnv, and the payment gateway's keys in live mode.
 package main
@@ -170,9 +170,9 @@ func serve() error {
 	var drv cells.Driver
 	switch env("CP_DRIVER", "process") {
 	case "process":
-		drv = &cells.Process{Root: filepath.Join(dir, "cells"), Server: env("CP_SERVER_BIN", "vibechat-server")}
+		drv = &cells.Process{Root: filepath.Join(dir, "cells"), Server: env("CP_SERVER_BIN", "factory-server")}
 	case "incus":
-		drv = &cells.Incus{Image: env("CP_INCUS_IMAGE", "vibechat-cell"), Profile: env("CP_INCUS_PROFILE", "vibechat")}
+		drv = &cells.Incus{Image: env("CP_INCUS_IMAGE", "factory-cell"), Profile: env("CP_INCUS_PROFILE", "factory")}
 	default:
 		return fmt.Errorf("CP_DRIVER: process or incus")
 	}

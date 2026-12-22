@@ -125,18 +125,12 @@ func (s *Server) ui(w http.ResponseWriter, r *http.Request) {
 	case strings.HasPrefix(p, "projects/") && strings.HasSuffix(p, "/publish"):
 		s.publishProject(w, r, u, ws, strings.TrimSuffix(strings.TrimPrefix(p, "projects/"), "/publish"))
 	case p == "open":
-		c, err := s.wake(ctx, ws)
-		if err != nil {
+		if _, err := s.wake(ctx, ws); err != nil {
 			s.flash(w, r, "Could not wake the workspace: "+err.Error())
 			return
 		}
-		t, err := s.client(c).Ticket(ctx)
-		if err != nil {
-			s.flash(w, r, "Could not sign in to the workspace: "+err.Error())
-			return
-		}
 		store.AuditLog(s.app, ws.Id, u.Id, "cell.open", "")
-		http.Redirect(w, r, "/auth/session?"+url.Values{"ticket": {t}, "next": {"/"}}.Encode(), http.StatusSeeOther)
+		http.Redirect(w, r, "/v1/host/hello", http.StatusSeeOther)
 	case p == "cell/sleep":
 		if c, err := s.cellOf(ws.Id); err == nil {
 			_ = s.sleepCell(ctx, c)
@@ -478,12 +472,8 @@ func (s *Server) createProject(ctx context.Context, w http.ResponseWriter, r *ht
 		s.flash(w, r, "Could not wake the workspace: "+err.Error())
 		return
 	}
-	var out struct {
-		Project struct {
-			ID string `json:"id"`
-		} `json:"project"`
-	}
-	if err := s.client(c).Do(ctx, http.MethodPost, "/projects", map[string]string{"name": name, "templateId": tmpl}, &out); err != nil || out.Project.ID == "" {
+	wsID, err := s.client(c).CreateWorkspace(ctx, name)
+	if err != nil || wsID == "" {
 		s.flash(w, r, fmt.Sprintf("The workspace could not create the project: %v", err))
 		return
 	}
@@ -492,7 +482,7 @@ func (s *Server) createProject(ctx context.Context, w http.ResponseWriter, r *ht
 	pr.Set("workspace", ws.Id)
 	pr.Set("name", name)
 	pr.Set("template", tmpl)
-	pr.Set("cell_project_id", out.Project.ID)
+	pr.Set("cell_project_id", wsID)
 	if err := s.app.Save(pr); err != nil {
 		s.flash(w, r, err.Error())
 		return

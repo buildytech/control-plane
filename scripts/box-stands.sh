@@ -5,7 +5,7 @@
 # Layout: $S/{ru,eu,private}/edition.json (copies of examples/ with the public domain), binaries in $B.
 set -eu
 S=${STANDS_DIR:?folder of the stands}
-B=${STANDS_BIN:?folder with control-plane, testissuer, vibechat-server}
+B=${STANDS_BIN:?folder with control-plane, testissuer, factory-server, vibechat-server}
 D=${STANDS_DOMAIN:?the public domain (ngrok static domain)}
 PI_DIR=${STANDS_PI_DIR:?the pinned Pi install}
 start() { name=$1; shift; setsid nohup "$@" >"$S/$name.log" 2>&1 </dev/null & echo $! >"$S/$name.pid"; }
@@ -15,13 +15,13 @@ running issuer || start issuer $B/testissuer -listen 127.0.0.1:8099 -issuer http
 
 if ! running ru; then
   ( export CP_EDITION=$S/ru/edition.json CP_DATA=$S/ru/data CP_HTTP=127.0.0.1:8091 CP_PUBLIC_URL=https://$D \
-      CP_DRIVER=process CP_SERVER_BIN=$B/vibechat-server CP_PI_DIR=$PI_DIR CP_PI_NODE=/usr/local/bin/node CP_SLUG_PREFIX=ru
+      CP_DRIVER=process CP_SERVER_BIN=$B/factory-server CP_PI_DIR=$PI_DIR CP_PI_NODE=/usr/local/bin/node CP_SLUG_PREFIX=ru
     export VIBECHAT_CLOUDRU_KEY="${CLOUDRU_API_KEY:-}" VIBECHAT_YANDEX_KEY="${YANDEX_AI_API_KEY:-}"
     start ru $B/control-plane serve )
 fi
 if ! running eu; then
   ( export CP_EDITION=$S/eu/edition.json CP_DATA=$S/eu/data CP_HTTP=127.0.0.1:8092 CP_PUBLIC_URL=https://$D \
-      CP_DRIVER=process CP_SERVER_BIN=$B/vibechat-server CP_PI_DIR=$PI_DIR CP_PI_NODE=/usr/local/bin/node CP_SLUG_PREFIX=eu
+      CP_DRIVER=process CP_SERVER_BIN=$B/factory-server CP_PI_DIR=$PI_DIR CP_PI_NODE=/usr/local/bin/node CP_SLUG_PREFIX=eu
     export VIBECHAT_OPENROUTER_KEY="${OPENROUTER_API_KEY:-}" VIBECHAT_XAI_KEY="${XAI_API_KEY:-}"
     start eu $B/control-plane serve )
 fi

@@ -7,9 +7,9 @@ import (
 	"strings"
 )
 
-// proxy forwards a request to the signed-in user's own cell (the Studio and its seam). The cell checks its own
-// session cookie (bought with a ticket through /_cp/open); the control plane only decides which cell, and only ever
-// the user's own workspace's cell.
+// proxy forwards a request to the signed-in user's own factory-server cell (/v1/*). The control plane authenticates
+// the user via its own session cookie, strips client cookies/authorization headers, and injects the cell's Bearer
+// host token on the loopback hop.
 func (s *Server) proxy(w http.ResponseWriter, r *http.Request) {
 	u := s.user(r)
 	nav := r.Method == http.MethodGet && strings.Contains(r.Header.Get("Accept"), "text/html")
@@ -42,13 +42,8 @@ func (s *Server) proxy(w http.ResponseWriter, r *http.Request) {
 			pr.Out.URL.Scheme = "http"
 			pr.Out.URL.Host = target
 			pr.Out.Host = target // the cell accepts only a loopback Host
-			pr.Out.Header.Del("Authorization")
 			pr.Out.Header.Del("Cookie")
-			for _, ck := range r.Cookies() { // the cell sees only its own cookies, never the control plane session
-				if strings.HasPrefix(ck.Name, "vibechat_") {
-					pr.Out.AddCookie(ck)
-				}
-			}
+			pr.Out.Header.Set("Authorization", "Bearer "+c.GetString("host_token"))
 		},
 		FlushInterval: -1,
 		ErrorHandler: func(w http.ResponseWriter, _ *http.Request, _ error) {

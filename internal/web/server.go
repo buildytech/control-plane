@@ -1,7 +1,7 @@
 // Package web is the control plane's HTTP surface on one public host: the account UI under /_cp/ (sign-up, sign-in,
 // workspace, credits, payments, projects, cell sleep and wake, members, export and deletion), payment webhooks under
 // /_cp/hooks/, published sites under /p/<slug>/, the provider gateway under /gw/ (loopback only, for cells), and
-// everything else proxied to the signed-in user's own cell (the unchanged Studio and its /runtime/v1 seam).
+// everything else proxied to the signed-in user's own factory-server cell (/v1/* Execution Plane API).
 package web
 
 import (

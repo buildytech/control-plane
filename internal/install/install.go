@@ -21,7 +21,7 @@ func Main(args []string, out io.Writer) error {
 	edf := fs.String("edition", "", "edition.json from the configurator")
 	prefix := fs.String("prefix", "/opt/vibebuildy", "install folder (edition, env file, data)")
 	driver := fs.String("driver", "incus", "cell driver: incus (production) or process (one box, tests)")
-	bin := fs.String("bin", "/usr/local/bin", "where control-plane and vibechat-server are installed")
+	bin := fs.String("bin", "/usr/local/bin", "where control-plane and factory-server are installed")
 	apply := fs.Bool("apply", false, "private editions: run vibechat-server edition apply and store the Cursor key (vibechat-server set-key)")
 	serverBin := fs.String("server-bin", "vibechat-server", "private editions: the vibechat-server executable")
 	dataDir := fs.String("data-dir", "", "private editions: the vibechat-server data folder (default: the server's own)")
@@ -82,7 +82,7 @@ func EnvFile(ed *edition.Edition, prefix, driver, bin string) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "# control-plane environment for edition %s (%s). Fill the empty values; never commit this file.\n", ed.Edition, ed.Profile)
 	fmt.Fprintf(&b, "CP_EDITION=%s\nCP_DATA=%s\nCP_HTTP=127.0.0.1:8090\nCP_PUBLIC_URL=https://%s\nCP_DRIVER=%s\nCP_SERVER_BIN=%s\n",
-		filepath.Join(prefix, "edition.json"), filepath.Join(prefix, "data"), ed.Branding.AppDomain, driver, filepath.Join(bin, "vibechat-server"))
+		filepath.Join(prefix, "edition.json"), filepath.Join(prefix, "data"), ed.Branding.AppDomain, driver, filepath.Join(bin, "factory-server"))
 	b.WriteString("\n# model providers (the gateway's keys; cells never see them)\n")
 	seen := map[string]bool{}
 	for _, p := range ed.Providers {

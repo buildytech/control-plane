@@ -2,7 +2,6 @@ package web
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"io/fs"
 	"net/http"
@@ -66,27 +65,14 @@ func (s *Server) published(w http.ResponseWriter, r *http.Request) {
 	http.ServeFile(w, r, full)
 }
 
-// projectDir finds the cell's folder of a project in the cell's state file (process driver: the cell is on this machine).
+// projectDir finds the workspace directory inside the factory-server cell's data folder (process driver).
 func (s *Server) projectDir(c *core.Record, cellProjectID string) (string, error) {
-	raw, err := os.ReadFile(filepath.Join(c.GetString("data_dir"), "data", "state", "state.json"))
-	if err != nil {
-		return "", err
+	dir := filepath.Join(c.GetString("data_dir"), "data", "workspaces", cellProjectID)
+	st, err := os.Stat(dir)
+	if err != nil || !st.IsDir() {
+		return "", fmt.Errorf("workspace %s not found in the cell", cellProjectID)
 	}
-	var st struct {
-		Projects []struct {
-			ID   string `json:"id"`
-			Path string `json:"path"`
-		} `json:"projects"`
-	}
-	if err := json.Unmarshal(raw, &st); err != nil {
-		return "", err
-	}
-	for _, p := range st.Projects {
-		if p.ID == cellProjectID && p.Path != "" {
-			return p.Path, nil
-		}
-	}
-	return "", fmt.Errorf("project %s not found in the cell", cellProjectID)
+	return dir, nil
 }
 
 // publish builds a Vite project into a static site served at /p/<slug>/. The build runs on a copy of the project

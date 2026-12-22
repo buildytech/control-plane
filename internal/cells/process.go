@@ -3,7 +3,6 @@ package cells
 import (
 	"bytes"
 	"context"
-	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -15,16 +14,30 @@ import (
 	"time"
 )
 
-// Process runs each cell as a local vibechat-server process with its own data folder and ports. It is for one box
-// and for tests: the cells share the machine's user, so the isolation between tenants is only the server's own
-// (bubblewrap for Pi and the project tools). Production uses the incus driver.
+type runningProc struct {
+	cmd  *exec.Cmd
+	done chan struct{}
+}
+
+func (r *runningProc) alive() bool {
+	select {
+	case <-r.done:
+		return false
+	default:
+		return true
+	}
+}
+
+// Process runs each cell as a local factory-server process with its own data folder and loopback port. It is for one
+// box and for tests: the cells share the machine's user, so the isolation between tenants is only the server's own
+// (bubblewrap for agents and project tools). Production uses the incus driver.
 type Process struct {
 	Root   string // <data>/cells
-	Server string // the vibechat-server binary
+	Server string // the factory-server binary
 	Env    []string
 
 	mu    sync.Mutex
-	procs map[string]*exec.Cmd
+	procs map[string]*runningProc
 }
 
 func (p *Process) Name() string { return "process" }
@@ -34,13 +47,13 @@ func (p *Process) dir(id string) string { return filepath.Join(p.Root, id) }
 func (p *Process) env(id string, gwKey string) []string {
 	d := p.dir(id)
 	env := []string{
-		"VIBECHAT_DATA_DIR=" + filepath.Join(d, "data"),
+		"FACTORY_DATA_DIR=" + filepath.Join(d, "data"),
 		"HOME=" + filepath.Join(d, "home"),
 		"PATH=" + os.Getenv("PATH"),
 		"LANG=C.UTF-8",
 	}
 	if gwKey != "" {
-		env = append(env, "VIBECHAT_GW_KEY="+gwKey)
+		env = append(env, "FACTORY_GW_KEY="+gwKey)
 	}
 	return append(env, p.Env...)
 }
@@ -52,49 +65,47 @@ func (p *Process) Create(ctx context.Context, s Spec) (Info, error) {
 			return Info{}, err
 		}
 	}
-	if err := os.WriteFile(filepath.Join(d, "data", "contour.json"), s.ContourJSON, 0o600); err != nil {
+	dataDir := filepath.Join(d, "data")
+	if err := os.WriteFile(filepath.Join(dataDir, "contour.json"), s.ContourJSON, 0o600); err != nil {
 		return Info{}, err
 	}
 	var out, errb bytes.Buffer
-	cmd := exec.CommandContext(ctx, p.Server, "token", "new")
+	cmd := exec.CommandContext(ctx, p.Server, "token", "new", "--data-dir", dataDir, "--label", "control-plane")
 	cmd.Env = p.env(s.ID, "")
 	cmd.Stdout, cmd.Stderr = &out, &errb
 	if err := cmd.Run(); err != nil {
 		return Info{}, fmt.Errorf("token new: %v: %s", err, strings.TrimSpace(errb.String()))
 	}
-	tok := strings.TrimSpace(strings.SplitN(out.String(), "\n", 2)[0])
-	if tok == "" {
-		return Info{}, errors.New("token new: no token")
+	tok, err := ParseTokenOutput(out.String())
+	if err != nil {
+		return Info{}, err
 	}
 	api, err := FreePort()
 	if err != nil {
 		return Info{}, err
 	}
-	pv, err := FreePort()
-	if err != nil {
-		return Info{}, err
-	}
-	return Info{APIPort: api, PreviewPort: pv, DataDir: d, HostToken: tok}, nil
+	return Info{APIPort: api, DataDir: d, HostToken: tok}, nil
 }
 
 func (p *Process) Start(ctx context.Context, s Spec, in Info) error {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if p.procs == nil {
-		p.procs = map[string]*exec.Cmd{}
+		p.procs = map[string]*runningProc{}
 	}
-	if c, ok := p.procs[s.ID]; ok && c.ProcessState == nil {
+	if pr, ok := p.procs[s.ID]; ok && pr.alive() {
 		return nil
 	}
+	dataDir := filepath.Join(p.dir(s.ID), "data")
 	if len(s.ContourJSON) > 0 {
-		_ = os.WriteFile(filepath.Join(p.dir(s.ID), "data", "contour.json"), s.ContourJSON, 0o600)
+		_ = os.WriteFile(filepath.Join(dataDir, "contour.json"), s.ContourJSON, 0o600)
 	}
 	p.killStale(s.ID)
 	logf, err := os.OpenFile(filepath.Join(p.dir(s.ID), "server.log"), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
 	if err != nil {
 		return err
 	}
-	cmd := exec.Command(p.Server, "serve", "--listen", "127.0.0.1:"+strconv.Itoa(in.APIPort), "--preview-listen", "127.0.0.1:"+strconv.Itoa(in.PreviewPort))
+	cmd := exec.Command(p.Server, "serve", "--listen", "127.0.0.1:"+strconv.Itoa(in.APIPort), "--data-dir", dataDir)
 	cmd.Env = p.env(s.ID, s.GatewayKey)
 	cmd.Stdout, cmd.Stderr = logf, logf
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
@@ -102,15 +113,20 @@ func (p *Process) Start(ctx context.Context, s Spec, in Info) error {
 		logf.Close()
 		return err
 	}
-	p.procs[s.ID] = cmd
+	pr := &runningProc{cmd: cmd, done: make(chan struct{})}
+	p.procs[s.ID] = pr
 	_ = os.WriteFile(p.pidFile(s.ID), []byte(strconv.Itoa(cmd.Process.Pid)), 0o600)
-	go func() { _ = cmd.Wait(); logf.Close() }()
+	go func() {
+		_ = cmd.Wait()
+		close(pr.done)
+		logf.Close()
+	}()
 	return nil
 }
 
 func (p *Process) pidFile(id string) string { return filepath.Join(p.dir(id), "server.pid") }
 
-// killStale stops a cell process left by an earlier control plane run (its pid file names a live vibechat-server).
+// killStale stops a cell process left by an earlier control plane run (its pid file names a live factory-server).
 func (p *Process) killStale(id string) {
 	raw, err := os.ReadFile(p.pidFile(id))
 	if err != nil {
@@ -136,24 +152,18 @@ func (p *Process) killStale(id string) {
 
 func (p *Process) Stop(_ context.Context, id string) error {
 	p.mu.Lock()
-	c, ok := p.procs[id]
+	pr, ok := p.procs[id]
 	delete(p.procs, id)
 	p.mu.Unlock()
-	if !ok || c.Process == nil {
+	if !ok || pr.cmd.Process == nil {
 		return nil
 	}
-	_ = syscall.Kill(-c.Process.Pid, syscall.SIGTERM)
-	done := make(chan struct{})
-	go func() {
-		for c.ProcessState == nil {
-			time.Sleep(100 * time.Millisecond)
-		}
-		close(done)
-	}()
+	_ = syscall.Kill(-pr.cmd.Process.Pid, syscall.SIGTERM)
 	select {
-	case <-done:
+	case <-pr.done:
 	case <-time.After(8 * time.Second):
-		_ = syscall.Kill(-c.Process.Pid, syscall.SIGKILL)
+		_ = syscall.Kill(-pr.cmd.Process.Pid, syscall.SIGKILL)
+		<-pr.done
 	}
 	return nil
 }
@@ -161,8 +171,8 @@ func (p *Process) Stop(_ context.Context, id string) error {
 func (p *Process) Running(id string) bool {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	c, ok := p.procs[id]
-	return ok && c.ProcessState == nil
+	pr, ok := p.procs[id]
+	return ok && pr.alive()
 }
 
 func (p *Process) Delete(ctx context.Context, id string) error {

@@ -25,13 +25,12 @@ func execRunner(ctx context.Context, stdin []byte, name string, args ...string) 
 	return out.Bytes(), nil
 }
 
-// Incus runs each cell as an unprivileged Incus container from a prepared image (vibechat-server installed, the
-// same profile as the setup wizard: limits, the btrfs root quota, the egress ACL), with proxy devices that put the
-// cell's API and preview gateway on host loopback ports. Sleep = incus stop, wake = incus start.
-// NOT verified on the box of the first delivery (no Incus there); it follows the wizard's provision steps.
+// Incus runs each cell as an unprivileged Incus container from a prepared image (factory-server installed, with
+// resource limits, root quota, and egress ACL), with a proxy device that exposes the cell's /v1/* API on a host
+// loopback port. Sleep = incus stop, wake = incus start.
 type Incus struct {
-	Image   string // e.g. "vibechat-cell"
-	Profile string // e.g. "vibechat"
+	Image   string // e.g. "factory-cell"
+	Profile string // e.g. "factory"
 	Run     Runner
 }
 
@@ -52,10 +51,14 @@ func (i *Incus) Create(ctx context.Context, s Spec) (Info, error) {
 	if _, err := i.run(ctx, nil, "launch", i.Image, name, "--profile", i.Profile); err != nil {
 		return Info{}, err
 	}
-	if _, err := i.run(ctx, s.ContourJSON, "file", "push", "-", name+"/var/lib/vibechat/contour.json", "--mode", "0600", "--uid", "0", "--gid", "0"); err != nil {
+	if _, err := i.run(ctx, s.ContourJSON, "file", "push", "-", name+"/var/lib/factory/contour.json", "--mode", "0600", "--uid", "0", "--gid", "0"); err != nil {
 		return Info{}, err
 	}
-	out, err := i.run(ctx, nil, "exec", name, "--", "sudo", "-u", "vibechat", "vibechat-server", "token", "new")
+	out, err := i.run(ctx, nil, "exec", name, "--", "sudo", "-u", "factory", "factory-server", "token", "new", "--data-dir", "/var/lib/factory", "--label", "control-plane")
+	if err != nil {
+		return Info{}, err
+	}
+	tok, err := ParseTokenOutput(string(out))
 	if err != nil {
 		return Info{}, err
 	}
@@ -63,24 +66,17 @@ func (i *Incus) Create(ctx context.Context, s Spec) (Info, error) {
 	if err != nil {
 		return Info{}, err
 	}
-	pv, err := FreePort()
-	if err != nil {
+	if _, err := i.run(ctx, nil, "config", "device", "add", name, "api", "proxy",
+		"listen=tcp:127.0.0.1:"+strconv.Itoa(api), "connect=tcp:127.0.0.1:8787"); err != nil {
 		return Info{}, err
 	}
-	for dev, ports := range map[string][2]int{"api": {api, 18120}, "preview": {pv, 18121}} {
-		if _, err := i.run(ctx, nil, "config", "device", "add", name, dev, "proxy",
-			"listen=tcp:127.0.0.1:"+strconv.Itoa(ports[0]), "connect=tcp:127.0.0.1:"+strconv.Itoa(ports[1])); err != nil {
-			return Info{}, err
-		}
-	}
-	tok := strings.TrimSpace(strings.SplitN(string(out), "\n", 2)[0])
-	return Info{APIPort: api, PreviewPort: pv, DataDir: name, HostToken: tok}, nil
+	return Info{APIPort: api, DataDir: name, HostToken: tok}, nil
 }
 
 func (i *Incus) Start(ctx context.Context, s Spec, _ Info) error {
 	name := container(s.ID)
 	if s.GatewayKey != "" {
-		if _, err := i.run(ctx, []byte("VIBECHAT_GW_KEY="+s.GatewayKey+"\n"), "file", "push", "-", name+"/etc/vibechat/gateway.env", "--mode", "0600"); err != nil {
+		if _, err := i.run(ctx, []byte("FACTORY_GW_KEY="+s.GatewayKey+"\n"), "file", "push", "-", name+"/etc/factory/gateway.env", "--mode", "0600"); err != nil {
 			return err
 		}
 	}

@@ -19,7 +19,7 @@ func TestInstallLayout(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"VIBECHAT_CLOUDRU_KEY=\n", "CP_YOOKASSA_SHOP_ID=\n", "CP_DRIVER=process"} {
+	for _, want := range []string{"VIBECHAT_CLOUDRU_KEY=\n", "CP_YOOKASSA_SHOP_ID=\n", "CP_DRIVER=process", "CP_SERVER_BIN=/usr/local/bin/factory-server"} {
 		if !strings.Contains(string(env), want) {
 			t.Errorf("env file lacks %q", want)
 		}
