@@ -102,7 +102,7 @@ func (s *Server) ingestForgeEvent(w http.ResponseWriter, ctx context.Context, ev
 		return
 	}
 
-	store.AuditLog(s.app, "", "forge:"+ev.Provider, "forge.webhook."+ev.EventType, fmt.Sprintf("%s delivery=%s", ev.RepoFullName, ev.DeliveryID))
+	store.AuditLog(s.store, "", "forge:"+ev.Provider, "forge.webhook."+ev.EventType, fmt.Sprintf("%s delivery=%s", ev.RepoFullName, ev.DeliveryID))
 	s.handleForgeEventForDelivery(ev, eventID)
 	if s.cfg.OnForgeEvent != nil {
 		s.cfg.OnForgeEvent(ctx, ev)
@@ -117,7 +117,7 @@ func (s *Server) ingestForgeEvent(w http.ResponseWriter, ctx context.Context, ev
 }
 
 func (s *Server) saveForgeEvent(ev forge.DeliveryEvent) (eventID string, duplicate bool, err error) {
-	if existing, err := s.app.FindFirst(
+	if existing, err := s.store.FindFirst(
 		store.ForgeEvents,
 		"provider = ? AND delivery_id = ?",
 		ev.Provider, ev.DeliveryID,
@@ -125,7 +125,7 @@ func (s *Server) saveForgeEvent(ev forge.DeliveryEvent) (eventID string, duplica
 		return existing.ID, true, nil
 	}
 
-	rec := s.app.NewRecord(store.ForgeEvents)
+	rec := s.store.NewRecord(store.ForgeEvents)
 	rec.Set("delivery_id", ev.DeliveryID)
 	rec.Set("provider", ev.Provider)
 	rec.Set("event_type", ev.EventType)
@@ -146,9 +146,9 @@ func (s *Server) saveForgeEvent(ev forge.DeliveryEvent) (eventID string, duplica
 	rec.Set("received_at", received.UTC())
 	rec.Set("raw_summary", ev.RawSummary)
 
-	if err := s.app.Save(rec); err != nil {
+	if err := s.store.Save(rec); err != nil {
 		// Handle concurrent duplicate delivery racing past the initial lookup.
-		if existing, findErr := s.app.FindFirst(
+		if existing, findErr := s.store.FindFirst(
 			store.ForgeEvents,
 			"provider = ? AND delivery_id = ?",
 			ev.Provider, ev.DeliveryID,
@@ -209,7 +209,7 @@ func (s *Server) handleListForgeEvents(w http.ResponseWriter, r *http.Request) {
 		args = append(args, evType)
 	}
 	filter := strings.Join(clauses, " AND ")
-	recs, err := s.app.FindMany(store.ForgeEvents, filter, "created_at DESC", limit, 0, args...)
+	recs, err := s.store.FindMany(store.ForgeEvents, filter, "created_at DESC", limit, 0, args...)
 	if err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]any{"error": "failed to query forge events"})
 		return

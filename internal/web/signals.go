@@ -79,7 +79,7 @@ func (s *Server) signalWebhook(w http.ResponseWriter, r *http.Request, adapterNa
 	}
 
 	// Deduplicate by (source, delivery_id).
-	if existing, err := s.app.FindFirst(store.Signals, "source = ? AND delivery_id = ?", env.Source, env.ID); err == nil && existing != nil {
+	if existing, err := s.store.FindFirst(store.Signals, "source = ? AND delivery_id = ?", env.Source, env.ID); err == nil && existing != nil {
 		writeJSON(w, http.StatusOK, map[string]any{
 			"status": "duplicate",
 			"id":     existing.ID,
@@ -87,7 +87,7 @@ func (s *Server) signalWebhook(w http.ResponseWriter, r *http.Request, adapterNa
 		return
 	}
 
-	rec := s.app.NewRecord(store.Signals)
+	rec := s.store.NewRecord(store.Signals)
 	rec.Set("delivery_id", env.ID)
 	rec.Set("source", env.Source)
 	rec.Set("adapter", adapter.Name())
@@ -108,9 +108,9 @@ func (s *Server) signalWebhook(w http.ResponseWriter, r *http.Request, adapterNa
 	}
 	rec.Set("received_at", store.Now())
 
-	if err := s.app.Save(rec); err != nil {
+	if err := s.store.Save(rec); err != nil {
 		// Handle concurrent duplicate race gracefully.
-		if existing, ferr := s.app.FindFirst(store.Signals, "source = ? AND delivery_id = ?", env.Source, env.ID); ferr == nil && existing != nil {
+		if existing, ferr := s.store.FindFirst(store.Signals, "source = ? AND delivery_id = ?", env.Source, env.ID); ferr == nil && existing != nil {
 			writeJSON(w, http.StatusOK, map[string]any{
 				"status": "duplicate",
 				"id":     existing.ID,
@@ -122,7 +122,7 @@ func (s *Server) signalWebhook(w http.ResponseWriter, r *http.Request, adapterNa
 		return
 	}
 
-	store.AuditLog(s.app, "", "signal:"+adapter.Name(), "signal.ingest",
+	store.AuditLog(s.store, "", "signal:"+adapter.Name(), "signal.ingest",
 		fmt.Sprintf("id=%s source=%s kind=%s severity=%s repo=%s fp=%s", rec.ID, env.Source, env.Kind, env.Severity, env.TargetRepo, env.Fingerprint))
 
 	triggered := s.handleSignalForDelivery(env, rec.ID)
@@ -149,7 +149,7 @@ func (s *Server) handleSignalForDelivery(env signals.SignalEnvelope, signalRecor
 		return false
 	}
 	repo := strings.TrimSpace(env.TargetRepo)
-	binding, err := s.app.FindFirst(
+	binding, err := s.store.FindFirst(
 		store.ForgeBindings,
 		"repo_full_name = ? AND enabled = 1",
 		repo,
@@ -209,7 +209,7 @@ func (s *Server) signalsAPI(w http.ResponseWriter, r *http.Request) {
 	}
 	filter := strings.Join(clauses, " AND ")
 
-	recs, err := s.app.FindMany(store.Signals, filter, "created_at DESC", limit, 0, args...)
+	recs, err := s.store.FindMany(store.Signals, filter, "created_at DESC", limit, 0, args...)
 	if err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]any{"error": "failed to query signals"})
 		return

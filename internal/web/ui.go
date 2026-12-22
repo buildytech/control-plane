@@ -127,12 +127,12 @@ func (s *Server) ui(w http.ResponseWriter, r *http.Request) {
 			s.flash(w, r, "Could not wake the workspace: "+err.Error())
 			return
 		}
-		store.AuditLog(s.app, ws.ID, u.ID, "cell.open", "")
+		store.AuditLog(s.store, ws.ID, u.ID, "cell.open", "")
 		http.Redirect(w, r, "/v1/host/hello", http.StatusSeeOther)
 	case p == "cell/sleep":
 		if c, err := s.cellOf(ws.ID); err == nil {
 			_ = s.sleepCell(ctx, c)
-			store.AuditLog(s.app, ws.ID, u.ID, "cell.sleep", "manual")
+			store.AuditLog(s.store, ws.ID, u.ID, "cell.sleep", "manual")
 		}
 		http.Redirect(w, r, "/_cp/", http.StatusSeeOther)
 	case p == "cell/wake":
@@ -202,14 +202,14 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	u, err := s.app.FindUserByEmail(strings.TrimSpace(r.FormValue("email")))
+	u, err := s.store.FindUserByEmail(strings.TrimSpace(r.FormValue("email")))
 	if err != nil || !u.ValidatePassword(r.FormValue("password")) {
 		time.Sleep(400 * time.Millisecond)
 		s.flash(w, r, "Wrong email or password.")
 		return
 	}
 	s.sess.Set(w, u.ID)
-	store.AuditLog(s.app, "", u.ID, "auth.login", "local")
+	store.AuditLog(s.store, "", u.ID, "auth.login", "local")
 	http.Redirect(w, r, "/_cp/", http.StatusSeeOther)
 }
 
@@ -217,7 +217,7 @@ func (s *Server) checkInvite(code string) (*store.Record, error) {
 	if !s.inviteOnly() {
 		return nil, nil
 	}
-	inv, err := s.app.FindFirst(store.Invites, "code_hash = ? AND used_by = ''", HashInvite(code))
+	inv, err := s.store.FindFirst(store.Invites, "code_hash = ? AND used_by = ''", HashInvite(code))
 	if err != nil {
 		return nil, errors.New("this invite code is not valid (or was used)")
 	}
@@ -243,7 +243,7 @@ func (s *Server) signup(w http.ResponseWriter, r *http.Request) {
 		s.flash(w, r, err.Error())
 		return
 	}
-	if _, err := s.app.FindUserByEmail(email); err == nil {
+	if _, err := s.store.FindUserByEmail(email); err == nil {
 		s.flash(w, r, "This email has an account: sign in.")
 		return
 	}
@@ -259,7 +259,7 @@ func (s *Server) signup(w http.ResponseWriter, r *http.Request) {
 // newUser creates the user, their workspace (pending under moderation) and the owner membership in one transaction.
 func (s *Server) newUser(email, name, password string, inv *store.Record) (*store.Record, error) {
 	var out *store.Record
-	err := s.app.RunInTransaction(func(tx *store.Store) error {
+	err := s.store.RunInTransaction(func(tx *store.Store) error {
 		// The license limits the users of the installation (ADR 0004): regular and base mode allow one, the owner.
 		n, err := tx.Count(store.Users, "")
 		if err != nil {
@@ -307,7 +307,7 @@ func (s *Server) newUser(email, name, password string, inv *store.Record) (*stor
 		return nil
 	})
 	if err == nil {
-		store.AuditLog(s.app, "", out.ID, "auth.signup", s.ed.Auth.Kind)
+		store.AuditLog(s.store, "", out.ID, "auth.signup", s.ed.Auth.Kind)
 	}
 	return out, err
 }
@@ -328,7 +328,7 @@ func (e ErrLicenseUsers) Error() string {
 // ---- questionnaire (manual moderation) ----
 
 func (s *Server) application(u *store.Record) *store.Record {
-	a, err := s.app.FindFirst(store.Applications, "user = ?", u.ID)
+	a, err := s.store.FindFirst(store.Applications, "user = ?", u.ID)
 	if err != nil {
 		return nil
 	}
@@ -342,17 +342,17 @@ func (s *Server) apply1(w http.ResponseWriter, r *http.Request, u, ws *store.Rec
 	}
 	a := s.application(u)
 	if a == nil {
-		a = s.app.NewRecord(store.Applications)
+		a = s.store.NewRecord(store.Applications)
 		a.Set("user", u.ID)
 	}
 	a.Set("about", trim(r.FormValue("about"), 1500))
 	a.Set("goal", trim(r.FormValue("goal"), 1500))
 	a.Set("status", "submitted")
-	if err := s.app.Save(a); err != nil {
+	if err := s.store.Save(a); err != nil {
 		s.flash(w, r, "Could not save: "+err.Error())
 		return
 	}
-	store.AuditLog(s.app, ws.ID, u.ID, "application.submit", "")
+	store.AuditLog(s.store, ws.ID, u.ID, "application.submit", "")
 	s.flash(w, r, "Thank you. We review applications by hand and will write to you.")
 }
 
@@ -396,7 +396,7 @@ func Approve(app *store.Store, email string) error {
 
 func (s *Server) dashboard(w http.ResponseWriter, r *http.Request, u, ws *store.Record, role string) {
 	pg := s.base(r, u, ws, "")
-	bal, _ := ledger.Balance(s.app, ws.ID)
+	bal, _ := ledger.Balance(s.store, ws.ID)
 	pg.Data["Balance"] = bal
 	pg.Data["Role"] = role
 	pg.Data["Plan"] = ws.GetString("plan")
@@ -412,33 +412,33 @@ func (s *Server) dashboard(w http.ResponseWriter, r *http.Request, u, ws *store.
 		pg.Data["Gateway"] = s.ed.Billing.Gateway
 	}
 	pg.Data["Templates"] = s.ed.Templates
-	prs, _ := s.app.FindMany(store.Projects, "workspace = ?", "created_at DESC", 100, 0, ws.ID)
+	prs, _ := s.store.FindMany(store.Projects, "workspace = ?", "created_at DESC", 100, 0, ws.ID)
 	pg.Data["Projects"] = prs
 	if c, err := s.cellOf(ws.ID); err == nil {
 		pg.Data["Cell"] = c
 	}
-	hist, _ := ledger.History(s.app, ws.ID, 12)
+	hist, _ := ledger.History(s.store, ws.ID, 12)
 	pg.Data["Ledger"] = hist
-	us, _ := s.app.FindMany(store.Usage, "workspace = ?", "created_at DESC", 8, 0, ws.ID)
+	us, _ := s.store.FindMany(store.Usage, "workspace = ?", "created_at DESC", 8, 0, ws.ID)
 	pg.Data["Usage"] = us
 	var tot struct {
 		P float64 `db:"p"`
 		C float64 `db:"c"`
 		N int     `db:"n"`
 	}
-	_ = s.app.DB().QueryRow("SELECT COALESCE(SUM(prompt_tokens),0), COALESCE(SUM(completion_tokens),0), COUNT(*) FROM usage WHERE workspace = ?", ws.ID).Scan(&tot.P, &tot.C, &tot.N)
+	_ = s.store.DB().QueryRow("SELECT COALESCE(SUM(prompt_tokens),0), COALESCE(SUM(completion_tokens),0), COUNT(*) FROM usage WHERE workspace = ?", ws.ID).Scan(&tot.P, &tot.C, &tot.N)
 	pg.Data["UsageTotal"] = tot
-	ms, _ := s.app.FindMany(store.Members, "workspace = ?", "created_at ASC", 50, 0, ws.ID)
+	ms, _ := s.store.FindMany(store.Members, "workspace = ?", "created_at ASC", 50, 0, ws.ID)
 	var mem []map[string]string
 	for _, m := range ms {
-		if mu, err := s.app.FindByID(store.Users, m.GetString("user")); err == nil {
+		if mu, err := s.store.FindByID(store.Users, m.GetString("user")); err == nil {
 			mem = append(mem, map[string]string{"Email": mu.Email(), "Role": m.GetString("role")})
 		}
 	}
 	pg.Data["Members"] = mem
-	pays, _ := s.app.FindMany(store.Payments, "workspace = ?", "created_at DESC", 6, 0, ws.ID)
+	pays, _ := s.store.FindMany(store.Payments, "workspace = ?", "created_at DESC", 6, 0, ws.ID)
 	pg.Data["Payments"] = pays
-	aud, _ := s.app.FindMany(store.Audit, "workspace_id = ?", "created_at DESC", 10, 0, ws.ID)
+	aud, _ := s.store.FindMany(store.Audit, "workspace_id = ?", "created_at DESC", 10, 0, ws.ID)
 	pg.Data["Audit"] = aud
 	s.render(w, "dashboard", pg)
 }
@@ -453,7 +453,7 @@ func (s *Server) createProject(ctx context.Context, w http.ResponseWriter, r *ht
 		s.flash(w, r, "Pick a name and a template of this edition.")
 		return
 	}
-	n, _ := s.app.Count(store.Projects, "workspace = ?", ws.ID)
+	n, _ := s.store.Count(store.Projects, "workspace = ?", ws.ID)
 	if lim := s.limits(ws).Projects; lim > 0 && int(n) >= lim {
 		s.flash(w, r, fmt.Sprintf("Your plan allows %d projects.", lim))
 		return
@@ -468,21 +468,21 @@ func (s *Server) createProject(ctx context.Context, w http.ResponseWriter, r *ht
 		s.flash(w, r, fmt.Sprintf("The workspace could not create the project: %v", err))
 		return
 	}
-	pr := s.app.NewRecord(store.Projects)
+	pr := s.store.NewRecord(store.Projects)
 	pr.Set("workspace", ws.ID)
 	pr.Set("name", name)
 	pr.Set("template", tmpl)
 	pr.Set("cell_project_id", wsID)
-	if err := s.app.Save(pr); err != nil {
+	if err := s.store.Save(pr); err != nil {
 		s.flash(w, r, err.Error())
 		return
 	}
-	store.AuditLog(s.app, ws.ID, u.ID, "project.create", tmpl)
+	store.AuditLog(s.store, ws.ID, u.ID, "project.create", tmpl)
 	s.flash(w, r, "Project "+name+" created. Open the workspace to build it with the agent.")
 }
 
 func (s *Server) publishProject(w http.ResponseWriter, r *http.Request, u, ws *store.Record, id string) {
-	pr, err := s.app.FindByID(store.Projects, id)
+	pr, err := s.store.FindByID(store.Projects, id)
 	if err != nil || pr.GetString("workspace") != ws.ID {
 		http.NotFound(w, r)
 		return
@@ -494,7 +494,7 @@ func (s *Server) publishProject(w http.ResponseWriter, r *http.Request, u, ws *s
 		s.flash(w, r, "Publish failed: "+err.Error())
 		return
 	}
-	store.AuditLog(s.app, ws.ID, u.ID, "project.publish", slug)
+	store.AuditLog(s.store, ws.ID, u.ID, "project.publish", slug)
 	s.flash(w, r, "Published at /p/"+slug+"/")
 }
 
@@ -503,25 +503,25 @@ func (s *Server) addMember(w http.ResponseWriter, r *http.Request, u, ws *store.
 		s.flash(w, r, "Only the owner adds members.")
 		return
 	}
-	n, _ := s.app.Count(store.Members, "workspace = ?", ws.ID)
+	n, _ := s.store.Count(store.Members, "workspace = ?", ws.ID)
 	if lim := s.limits(ws).Members; lim > 0 && int(n) >= lim {
 		s.flash(w, r, fmt.Sprintf("Your plan allows %d members.", lim))
 		return
 	}
-	mu, err := s.app.FindUserByEmail(strings.TrimSpace(r.FormValue("email")))
+	mu, err := s.store.FindUserByEmail(strings.TrimSpace(r.FormValue("email")))
 	if err != nil {
 		s.flash(w, r, "The member needs an account first (they sign up, then you add their email).")
 		return
 	}
-	m := s.app.NewRecord(store.Members)
+	m := s.store.NewRecord(store.Members)
 	m.Set("workspace", ws.ID)
 	m.Set("user", mu.ID)
 	m.Set("role", "member")
-	if err := s.app.Save(m); err != nil {
+	if err := s.store.Save(m); err != nil {
 		s.flash(w, r, "Could not add: "+err.Error())
 		return
 	}
-	store.AuditLog(s.app, ws.ID, u.ID, "member.add", mu.ID)
+	store.AuditLog(s.store, ws.ID, u.ID, "member.add", mu.ID)
 	s.flash(w, r, "Member added.")
 }
 
@@ -540,10 +540,10 @@ func recs(rs []*store.Record, fields ...string) []map[string]any {
 }
 
 func (s *Server) export(w http.ResponseWriter, u, ws *store.Record) {
-	prs, _ := s.app.FindMany(store.Projects, "workspace = ?", "created_at ASC", 0, 0, ws.ID)
-	led, _ := s.app.FindMany(store.Ledger, "workspace = ?", "created_at ASC", 0, 0, ws.ID)
-	pays, _ := s.app.FindMany(store.Payments, "workspace = ?", "created_at ASC", 0, 0, ws.ID)
-	us, _ := s.app.FindMany(store.Usage, "workspace = ?", "created_at ASC", 0, 0, ws.ID)
+	prs, _ := s.store.FindMany(store.Projects, "workspace = ?", "created_at ASC", 0, 0, ws.ID)
+	led, _ := s.store.FindMany(store.Ledger, "workspace = ?", "created_at ASC", 0, 0, ws.ID)
+	pays, _ := s.store.FindMany(store.Payments, "workspace = ?", "created_at ASC", 0, 0, ws.ID)
+	us, _ := s.store.FindMany(store.Usage, "workspace = ?", "created_at ASC", 0, 0, ws.ID)
 	out := map[string]any{
 		"exportedAt": time.Now().UTC().Format(time.RFC3339),
 		"user":       map[string]any{"id": u.ID, "email": u.Email(), "name": u.GetString("name"), "created": u.GetString("created_at")},
@@ -573,15 +573,15 @@ func (s *Server) deleteAccount(w http.ResponseWriter, r *http.Request, u, ws *st
 		ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 		defer cancel()
 		_ = s.cfg.Driver.Delete(ctx, ws.ID)
-		prs, _ := s.app.FindMany(store.Projects, "workspace = ?", "", 0, 0, ws.ID)
+		prs, _ := s.store.FindMany(store.Projects, "workspace = ?", "", 0, 0, ws.ID)
 		for _, p := range prs {
 			if sl := p.GetString("published_slug"); sl != "" {
 				_ = os.RemoveAll(s.publishedDir(sl))
 			}
 		}
 	}
-	store.AuditLog(s.app, ws.ID, "user", "account.delete", "")
-	if err := s.app.Delete(u); err != nil { // cascades: memberships, the owned workspace and its records
+	store.AuditLog(s.store, ws.ID, "user", "account.delete", "")
+	if err := s.store.Delete(u); err != nil { // cascades: memberships, the owned workspace and its records
 		s.flash(w, r, "Deletion failed: "+err.Error())
 		return
 	}

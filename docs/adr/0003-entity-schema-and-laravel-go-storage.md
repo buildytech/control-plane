@@ -31,3 +31,7 @@ Across the BuildY / SmartyCab platform, PocketBase schemas have been retired in 
 
 - **Pros:** Portable, schema-validated data model shared across Go and Rust tooling; smaller dependency graph (no PocketBase runtime or admin surface); deterministic SQLite DDL with foreign-key enforcement; clean separation between schema (`entity/`), storage (`internal/store/`), and domain logic.
 - **Trade-offs:** Existing deployments migrating from legacy PocketBase SQLite files (`pb/data.db`) start fresh or export/import data into `control-plane.db`, and `edition.json` files using built-in email/password auth specify `"auth": {"kind": "local"}`.
+
+## Follow-Up
+
+The full Laravel Go (`go.laravel.com v0.2.0`) application scaffold, router, migrations, and console commands are completed in [ADR-0004](0004-laravel-go-application-architecture.md).

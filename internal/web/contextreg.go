@@ -66,7 +66,7 @@ func (s *Server) handleListContextProviders(w http.ResponseWriter, r *http.Reque
 		clauses = append(clauses, "workspace = ?")
 		args = append(args, id)
 	}
-	recs, err := s.app.FindMany(store.ContextProviders, strings.Join(clauses, " OR "), "name ASC", 200, 0, args...)
+	recs, err := s.store.FindMany(store.ContextProviders, strings.Join(clauses, " OR "), "name ASC", 200, 0, args...)
 	if err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]any{"error": "failed to list context providers"})
 		return
@@ -131,14 +131,14 @@ func (s *Server) handleUpsertContextProvider(w http.ResponseWriter, r *http.Requ
 		return
 	}
 
-	rec, err := s.app.FindFirst(
+	rec, err := s.store.FindFirst(
 		store.ContextProviders,
 		"workspace = ? AND name = ?",
 		wsID, p.Name,
 	)
 	created := false
 	if err != nil {
-		rec = s.app.NewRecord(store.ContextProviders)
+		rec = s.store.NewRecord(store.ContextProviders)
 		rec.Set("workspace", wsID)
 		rec.Set("name", p.Name)
 		created = true
@@ -151,12 +151,12 @@ func (s *Server) handleUpsertContextProvider(w http.ResponseWriter, r *http.Requ
 	rec.Set("auth_secret_ref", p.AuthSecretRef)
 	rec.Set("enabled", p.Enabled)
 
-	if err := s.app.Save(rec); err != nil {
+	if err := s.store.Save(rec); err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]any{"error": "failed to save context provider"})
 		return
 	}
 
-	store.AuditLog(s.app, wsID, u.Email(), "context.provider.upsert",
+	store.AuditLog(s.store, wsID, u.Email(), "context.provider.upsert",
 		fmt.Sprintf("id=%s name=%s readOnly=%v enabled=%v", rec.ID, p.Name, p.ReadOnly, p.Enabled))
 
 	code := http.StatusOK
@@ -167,7 +167,7 @@ func (s *Server) handleUpsertContextProvider(w http.ResponseWriter, r *http.Requ
 }
 
 func (s *Server) handleDeleteContextProvider(w http.ResponseWriter, _ *http.Request, u *store.Record, id string) {
-	rec, err := s.app.FindByID(store.ContextProviders, id)
+	rec, err := s.store.FindByID(store.ContextProviders, id)
 	if err != nil {
 		writeJSON(w, http.StatusNotFound, map[string]any{"error": "context provider not found"})
 		return
@@ -178,11 +178,11 @@ func (s *Server) handleDeleteContextProvider(w http.ResponseWriter, _ *http.Requ
 		return
 	}
 	name := rec.GetString("name")
-	if err := s.app.Delete(rec); err != nil {
+	if err := s.store.Delete(rec); err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]any{"error": "failed to delete context provider"})
 		return
 	}
-	store.AuditLog(s.app, wsID, u.Email(), "context.provider.delete", fmt.Sprintf("id=%s name=%s", id, name))
+	store.AuditLog(s.store, wsID, u.Email(), "context.provider.delete", fmt.Sprintf("id=%s name=%s", id, name))
 	writeJSON(w, http.StatusOK, map[string]any{"deleted": id})
 }
 

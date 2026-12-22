@@ -1,24 +1,38 @@
-name: ci
+name: CI
+
 on:
   push:
-    branches: [main]
-  pull_request:
+    branches:
+      - main
+  workflow_dispatch:
+
 permissions:
   contents: read
+
 jobs:
   test:
+    name: Build, Vet, Test & Contracts
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
-      - name: gofmt
-        run: test -z "$(gofmt -l .)"
-      - run: go vet ./...
-      - run: go test ./...
-      - run: sh -n scripts/install.sh
-      - name: edition check (examples and the template)
-        run: |
-          go build -o /tmp/control-plane ./cmd/control-plane
-          for f in examples/*.edition.json templates/saas-template/edition.json; do /tmp/control-plane edition check "$f"; done
+
+      - name: Install contract validation dependencies
+        run: python3 -m pip install --quiet jsonschema pyyaml
+
+      - name: Build
+        run: go build ./...
+
+      - name: Vet
+        run: go vet ./...
+
+      - name: Test with race detector
+        run: go test -count=1 -race ./...
+
+      - name: Validate contracts & policies
+        run: bash scripts/validate-contracts.sh

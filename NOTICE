@@ -1,7 +1,9 @@
-VibeChat control plane
+BuildYtech Control Plane
 Copyright 2026 BuildYtech
 
 This product is licensed under the Apache License, Version 2.0.
 See the LICENSE file in the repository root.
 
-This product uses the Entity v3 data specification (Apache-2.0, https://github.com/smarty-cab/entity).
+This product uses:
+- Laravel Go framework (https://go.laravel.com / https://github.com/laravel/go-framework)
+- Entity v3 data specification (Apache-2.0, https://github.com/smarty-cab/entity)

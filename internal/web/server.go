@@ -60,7 +60,7 @@ type Config struct {
 // Server is the control plane.
 type Server struct {
 	cfg  Config
-	app  *store.Store
+	store *store.Store
 	ed   *edition.Edition
 	sess *auth.Sessions
 	pay         billing.Gateway
@@ -84,7 +84,7 @@ func New(app *store.Store, cfg Config) (*Server, error) {
 	dCtx, dCancel := context.WithCancel(context.Background())
 	s := &Server{
 		cfg:            cfg,
-		app:            app,
+		store: app,
 		ed:             cfg.Edition,
 		wakeMu:         map[string]*sync.Mutex{},
 		touched:        map[string]time.Time{},
@@ -162,35 +162,70 @@ func forwarded(r *http.Request) bool {
 	return ip == nil || !ip.IsLoopback()
 }
 
+// ServeGateway serves the loopback-only LLM and MCP provider gateway under /gw/.
+func (s *Server) ServeGateway(w http.ResponseWriter, r *http.Request) {
+	if forwarded(r) {
+		http.NotFound(w, r)
+		return
+	}
+	s.gw.ServeHTTP(w, r)
+}
+
+// ServeWebhook handles signed Forge, Signal, and payment gateway webhooks under /_cp/hooks/.
+func (s *Server) ServeWebhook(w http.ResponseWriter, r *http.Request) { s.webhook(w, r) }
+
+// ServeForgeAPI handles authenticated Forge event and CI check queries under /_cp/api/forge/.
+func (s *Server) ServeForgeAPI(w http.ResponseWriter, r *http.Request) { s.forgeAPI(w, r) }
+
+// ServeDeliveryAPI handles Delivery Line run management and human approval gates under /_cp/api/delivery/.
+func (s *Server) ServeDeliveryAPI(w http.ResponseWriter, r *http.Request) { s.deliveryAPI(w, r) }
+
+// ServeSignalsAPI handles operational signal queries under /_cp/api/signals.
+func (s *Server) ServeSignalsAPI(w http.ResponseWriter, r *http.Request) { s.signalsAPI(w, r) }
+
+// ServeContextProvidersAPI handles read-only MCP context provider CRUD under /_cp/api/context/providers.
+func (s *Server) ServeContextProvidersAPI(w http.ResponseWriter, r *http.Request) { s.contextProvidersAPI(w, r) }
+
+// ServePublished serves published static sites under /p/<slug>/.
+func (s *Server) ServePublished(w http.ResponseWriter, r *http.Request) { s.published(w, r) }
+
+// ServeUI serves the Control Plane account UI, auth endpoints, and /_cp/healthz with Same-Origin protection on POST.
+func (s *Server) ServeUI(w http.ResponseWriter, r *http.Request) {
+	if r.Method == http.MethodPost && !sameOrigin(r) {
+		http.Error(w, "cross-site request refused", http.StatusForbidden)
+		return
+	}
+	s.ui(w, r)
+}
+
+// ServeProxy proxies authenticated requests to the workspace's factory-server Execution Plane cell (/v1/*).
+func (s *Server) ServeProxy(w http.ResponseWriter, r *http.Request) { s.proxy(w, r) }
+
+// Store returns the underlying Entity v3 SQLite store.
+func (s *Server) Store() *store.Store { return s.store }
+
+// ServeHTTP dispatches Control Plane HTTP routes directly when Server is used standalone.
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	p := r.URL.Path
 	switch {
 	case strings.HasPrefix(p, "/gw/"):
-		if forwarded(r) {
-			http.NotFound(w, r)
-			return
-		}
-		s.gw.ServeHTTP(w, r)
+		s.ServeGateway(w, r)
 	case strings.HasPrefix(p, "/_cp/hooks/"):
-		s.webhook(w, r)
+		s.ServeWebhook(w, r)
 	case strings.HasPrefix(p, "/_cp/api/forge/"):
-		s.forgeAPI(w, r)
+		s.ServeForgeAPI(w, r)
 	case strings.HasPrefix(p, "/_cp/api/delivery/"):
-		s.deliveryAPI(w, r)
+		s.ServeDeliveryAPI(w, r)
 	case p == "/_cp/api/signals" || strings.HasPrefix(p, "/_cp/api/signals/"):
-		s.signalsAPI(w, r)
+		s.ServeSignalsAPI(w, r)
 	case p == "/_cp/api/context/providers" || strings.HasPrefix(p, "/_cp/api/context/providers/"):
-		s.contextProvidersAPI(w, r)
+		s.ServeContextProvidersAPI(w, r)
 	case strings.HasPrefix(p, "/p/"):
-		s.published(w, r)
+		s.ServePublished(w, r)
 	case p == "/_cp" || strings.HasPrefix(p, "/_cp/"):
-		if r.Method == http.MethodPost && !sameOrigin(r) {
-			http.Error(w, "cross-site request refused", http.StatusForbidden)
-			return
-		}
-		s.ui(w, r)
+		s.ServeUI(w, r)
 	default:
-		s.proxy(w, r)
+		s.ServeProxy(w, r)
 	}
 }
 
@@ -218,7 +253,7 @@ func (s *Server) user(r *http.Request) *store.Record {
 	if id == "" {
 		return nil
 	}
-	u, err := s.app.FindByID(store.Users, id)
+	u, err := s.store.FindByID(store.Users, id)
 	if err != nil {
 		return nil
 	}
@@ -227,7 +262,7 @@ func (s *Server) user(r *http.Request) *store.Record {
 
 // workspace returns the user's workspace (the one they own, else the first they are a member of) and their role.
 func (s *Server) workspace(u *store.Record) (*store.Record, string) {
-	ms, err := s.app.FindMany(store.Members, "user = ?", "created_at ASC", 10, 0, u.ID)
+	ms, err := s.store.FindMany(store.Members, "user = ?", "created_at ASC", 10, 0, u.ID)
 	if err != nil || len(ms) == 0 {
 		return nil, ""
 	}
@@ -238,7 +273,7 @@ func (s *Server) workspace(u *store.Record) (*store.Record, string) {
 			break
 		}
 	}
-	ws, err := s.app.FindByID(store.Workspaces, pick.GetString("workspace"))
+	ws, err := s.store.FindByID(store.Workspaces, pick.GetString("workspace"))
 	if err != nil {
 		return nil, ""
 	}
@@ -253,7 +288,7 @@ func (s *Server) limits(ws *store.Record) edition.Limits {
 }
 
 func (s *Server) cellOf(wsID string) (*store.Record, error) {
-	return s.app.FindFirst(store.Cells, "workspace = ?", wsID)
+	return s.store.FindFirst(store.Cells, "workspace = ?", wsID)
 }
 
 // ---- metering (the gateway's view of the data) ----
@@ -265,17 +300,17 @@ func (m meter) Workspace(tok string) (string, bool) {
 	if !ok {
 		return "", false
 	}
-	if _, err := m.s.app.FindByID(store.Workspaces, id); err != nil {
+	if _, err := m.s.store.FindByID(store.Workspaces, id); err != nil {
 		return "", false
 	}
 	m.s.touch(id)
 	return id, true
 }
 
-func (m meter) Balance(ws string) (int64, error) { return ledger.Balance(m.s.app, ws) }
+func (m meter) Balance(ws string) (int64, error) { return ledger.Balance(m.s.store, ws) }
 
 func (m meter) Record(ws string, u gateway.Usage) {
-	r := m.s.app.NewRecord(store.Usage)
+	r := m.s.store.NewRecord(store.Usage)
 	r.Set("workspace", ws)
 	r.Set("provider", u.Provider)
 	r.Set("model", u.Model)
@@ -285,12 +320,12 @@ func (m meter) Record(ws string, u gateway.Usage) {
 	r.Set("credits", u.Credits)
 	r.Set("ms", u.Millis)
 	r.Set("status", u.Status)
-	if err := m.s.app.Save(r); err != nil {
+	if err := m.s.store.Save(r); err != nil {
 		log.Printf("usage: %v", err)
 		return
 	}
 	if u.Credits > 0 {
-		if err := ledger.Add(m.s.app, ws, ledger.KindUsage, -u.Credits, "usage:"+r.ID, u.Provider+"/"+u.Model); err != nil && !errors.Is(err, ledger.ErrDuplicate) {
+		if err := ledger.Add(m.s.store, ws, ledger.KindUsage, -u.Credits, "usage:"+r.ID, u.Provider+"/"+u.Model); err != nil && !errors.Is(err, ledger.ErrDuplicate) {
 			log.Printf("ledger usage: %v", err)
 		}
 	}
@@ -308,7 +343,7 @@ func (s *Server) touch(wsID string) {
 	s.mu.Unlock()
 	if c, err := s.cellOf(wsID); err == nil {
 		c.Set("last_active", store.Now())
-		_ = s.app.Save(c)
+		_ = s.store.Save(c)
 	}
 }
 
@@ -328,19 +363,19 @@ func (s *Server) Background(ctx context.Context) {
 }
 
 func (s *Server) reap() {
-	cs, err := s.app.FindMany(store.Cells, "status = ?", "", 500, 0, "running")
+	cs, err := s.store.FindMany(store.Cells, "status = ?", "", 500, 0, "running")
 	if err != nil {
 		return
 	}
 	for _, c := range cs {
-		ws, err := s.app.FindByID(store.Workspaces, c.GetString("workspace"))
+		ws, err := s.store.FindByID(store.Workspaces, c.GetString("workspace"))
 		if err != nil {
 			continue
 		}
 		after := time.Duration(max(s.limits(ws).SleepAfterMinutes, 5)) * time.Minute
 		if time.Since(c.GetTime("last_active")) > after {
 			if err := s.sleepCell(context.Background(), c); err == nil {
-				store.AuditLog(s.app, ws.ID, "system", "cell.sleep", fmt.Sprintf("idle > %s", after))
+				store.AuditLog(s.store, ws.ID, "system", "cell.sleep", fmt.Sprintf("idle > %s", after))
 			}
 		}
 	}

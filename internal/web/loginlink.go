@@ -66,7 +66,7 @@ func (s *Server) loginLink(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.sess.Set(w, uid)
-	store.AuditLog(s.app, "", uid, "auth.login", "login-link")
+	store.AuditLog(s.store, "", uid, "auth.login", "login-link")
 	http.Redirect(w, r, "/_cp/", http.StatusSeeOther)
 }
 
@@ -76,7 +76,7 @@ func (s *Server) useLoginLink(tok string) (string, error) {
 		return "", bad
 	}
 	var uid string
-	err := s.app.RunInTransaction(func(tx *store.Store) error {
+	err := s.store.RunInTransaction(func(tx *store.Store) error {
 		rec, err := tx.FindFirst(store.LoginLinks, "token_hash = ? AND used = 0", hashToken(tok))
 		if err != nil || int64(rec.GetFloat("expires")) < time.Now().Unix() {
 			return bad
@@ -93,7 +93,7 @@ func (s *Server) useLoginLink(tok string) (string, error) {
 
 // SealSecrets encrypts client secrets stored in plain text by earlier versions (once, at start).
 func (s *Server) SealSecrets() error {
-	rs, err := s.app.FindMany(store.OIDCClients, "", "", 0, 0)
+	rs, err := s.store.FindMany(store.OIDCClients, "", "", 0, 0)
 	if err != nil {
 		return err
 	}
@@ -107,7 +107,7 @@ func (s *Server) SealSecrets() error {
 			return err
 		}
 		r.Set("client_secret", sealed)
-		if err := s.app.Save(r); err != nil {
+		if err := s.store.Save(r); err != nil {
 			return err
 		}
 	}

@@ -35,12 +35,12 @@ func (s *Server) published(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, "/p/"+slug+"/", http.StatusMovedPermanently)
 		return
 	}
-	pr, err := s.app.FindFirst(store.Projects, "published_slug = ?", slug)
+	pr, err := s.store.FindFirst(store.Projects, "published_slug = ?", slug)
 	if err != nil {
 		http.NotFound(w, r)
 		return
 	}
-	if ws, err := s.app.FindByID(store.Workspaces, pr.GetString("workspace")); err != nil || ws.GetString("status") != "active" {
+	if ws, err := s.store.FindByID(store.Workspaces, pr.GetString("workspace")); err != nil || ws.GetString("status") != "active" {
 		http.NotFound(w, r)
 		return
 	}
@@ -132,7 +132,7 @@ func (s *Server) publish(ctx context.Context, ws, pr *store.Record) (string, err
 	_ = os.RemoveAll(work)
 	pr.Set("published_slug", slug)
 	pr.Set("published_at", store.Now())
-	if err := s.app.Save(pr); err != nil {
+	if err := s.store.Save(pr); err != nil {
 		return "", err
 	}
 	return slug, nil

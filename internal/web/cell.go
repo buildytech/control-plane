@@ -57,7 +57,7 @@ func (s *Server) ensureCell(ctx context.Context, ws *store.Record) (*store.Recor
 	if err != nil {
 		return nil, fmt.Errorf("create cell: %w", err)
 	}
-	c := s.app.NewRecord(store.Cells)
+	c := s.store.NewRecord(store.Cells)
 	c.Set("workspace", ws.ID)
 	c.Set("driver", s.cfg.Driver.Name())
 	c.Set("status", "sleeping")
@@ -68,10 +68,10 @@ func (s *Server) ensureCell(ctx context.Context, ws *store.Record) (*store.Recor
 	sum := sha256.Sum256([]byte(sp.GatewayKey))
 	c.Set("gw_token_hash", hex.EncodeToString(sum[:]))
 	c.Set("last_active", store.Now())
-	if err := s.app.Save(c); err != nil {
+	if err := s.store.Save(c); err != nil {
 		return nil, err
 	}
-	store.AuditLog(s.app, ws.ID, "system", "cell.create", s.cfg.Driver.Name())
+	store.AuditLog(s.store, ws.ID, "system", "cell.create", s.cfg.Driver.Name())
 	return c, nil
 }
 
@@ -84,7 +84,7 @@ func (s *Server) wake(ctx context.Context, ws *store.Record) (*store.Record, err
 	l := s.lockFor(ws.ID)
 	l.Lock()
 	defer l.Unlock()
-	if c, err = s.app.FindByID(store.Cells, c.ID); err != nil {
+	if c, err = s.store.FindByID(store.Cells, c.ID); err != nil {
 		return nil, err
 	}
 	cl := s.client(c)
@@ -116,10 +116,10 @@ func (s *Server) wake(ctx context.Context, ws *store.Record) (*store.Record, err
 	c.Set("status", "running")
 	c.Set("last_wake_ms", ms)
 	c.Set("last_active", store.Now())
-	if err := s.app.Save(c); err != nil {
+	if err := s.store.Save(c); err != nil {
 		return nil, err
 	}
-	store.AuditLog(s.app, ws.ID, "system", "cell.wake", strconv.FormatInt(ms, 10)+"ms")
+	store.AuditLog(s.store, ws.ID, "system", "cell.wake", strconv.FormatInt(ms, 10)+"ms")
 	return c, nil
 }
 
@@ -131,17 +131,17 @@ func (s *Server) sleepCell(ctx context.Context, c *store.Record) error {
 		return err
 	}
 	c.Set("status", "sleeping")
-	return s.app.Save(c)
+	return s.store.Save(c)
 }
 
 // MarkAllSleeping is called at boot with the process driver: no cell process survives a restart of the control plane.
 func (s *Server) MarkAllSleeping() {
-	cs, err := s.app.FindMany(store.Cells, "status = ?", "", 1000, 0, "running")
+	cs, err := s.store.FindMany(store.Cells, "status = ?", "", 1000, 0, "running")
 	if err != nil {
 		return
 	}
 	for _, c := range cs {
 		c.Set("status", "sleeping")
-		_ = s.app.Save(c)
+		_ = s.store.Save(c)
 	}
 }

@@ -46,7 +46,7 @@ func (s *Server) buy(w http.ResponseWriter, r *http.Request, u, ws *store.Record
 		http.Error(w, "unknown item", http.StatusBadRequest)
 		return
 	}
-	rec := s.app.NewRecord(store.Payments)
+	rec := s.store.NewRecord(store.Payments)
 	rec.Set("workspace", ws.ID)
 	rec.Set("gateway", s.pay.Name())
 	rec.Set("status", "pending")
@@ -56,7 +56,7 @@ func (s *Server) buy(w http.ResponseWriter, r *http.Request, u, ws *store.Record
 	rec.Set("item", item)
 	inv := time.Now().UnixMilli() % 2_000_000_000
 	rec.Set("inv_id", inv)
-	if err := s.app.Save(rec); err != nil {
+	if err := s.store.Save(rec); err != nil {
 		http.Error(w, "payment record: "+err.Error(), http.StatusInternalServerError)
 		return
 	}
@@ -64,14 +64,14 @@ func (s *Server) buy(w http.ResponseWriter, r *http.Request, u, ws *store.Record
 	url, ext, err := s.pay.Create(r.Context(), p)
 	if err != nil {
 		rec.Set("status", "failed")
-		_ = s.app.Save(rec)
+		_ = s.store.Save(rec)
 		http.Error(w, "payment gateway: "+err.Error(), http.StatusBadGateway)
 		return
 	}
 	rec.Set("external_id", ext)
 	rec.Set("confirm_url", url)
-	_ = s.app.Save(rec)
-	store.AuditLog(s.app, ws.ID, u.ID, "payment.create", item)
+	_ = s.store.Save(rec)
+	store.AuditLog(s.store, ws.ID, u.ID, "payment.create", item)
 	http.Redirect(w, r, url, http.StatusSeeOther)
 }
 
@@ -93,7 +93,7 @@ func (s *Server) fakePay(w http.ResponseWriter, r *http.Request, u, ws *store.Re
 		return
 	}
 	_, id, _ := strings.Cut(rest, "/")
-	rec, err := s.app.FindByID(store.Payments, id)
+	rec, err := s.store.FindByID(store.Payments, id)
 	if err != nil || rec.GetString("workspace") != ws.ID {
 		http.NotFound(w, r)
 		return
@@ -156,13 +156,13 @@ func (s *Server) webhook(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "rejected", http.StatusBadRequest)
 		return
 	}
-	in, err := s.app.FindFirst(store.Inbox, "event_id = ?", ev.EventID)
+	in, err := s.store.FindFirst(store.Inbox, "event_id = ?", ev.EventID)
 	if err != nil {
-		in = s.app.NewRecord(store.Inbox)
+		in = s.store.NewRecord(store.Inbox)
 		in.Set("gateway", gw)
 		in.Set("event_id", ev.EventID)
 		in.Set("payload", map[string]any{"paymentId": ev.PaymentID, "status": ev.Status, "amount": ev.Amount, "currency": ev.Currency})
-		if err := s.app.Save(in); err != nil {
+		if err := s.store.Save(in); err != nil {
 			http.Error(w, "inbox", http.StatusInternalServerError)
 			return
 		}
@@ -181,11 +181,11 @@ func (s *Server) apply(in *store.Record, ev billing.Event) {
 		in.Set("processed", true)
 		in.Set("error", "")
 	}
-	_ = s.app.Save(in)
+	_ = s.store.Save(in)
 }
 
 func (s *Server) applyEvent(ev billing.Event) error {
-	rec, err := s.app.FindByID(store.Payments, ev.PaymentID)
+	rec, err := s.store.FindByID(store.Payments, ev.PaymentID)
 	if err != nil {
 		return fmt.Errorf("unknown payment %s", ev.PaymentID)
 	}
@@ -193,7 +193,7 @@ func (s *Server) applyEvent(ev billing.Event) error {
 	case "canceled":
 		if rec.GetString("status") == "pending" {
 			rec.Set("status", "canceled")
-			return s.app.Save(rec)
+			return s.store.Save(rec)
 		}
 		return nil
 	case "succeeded":
@@ -209,25 +209,25 @@ func (s *Server) applyEvent(ev billing.Event) error {
 	if strings.HasPrefix(item, "plan:") {
 		kind = ledger.KindPlan
 	}
-	if err := ledger.Add(s.app, wsID, kind, int64(rec.GetFloat("credits")), "pay:"+rec.ID, item); err != nil && !errors.Is(err, ledger.ErrDuplicate) {
+	if err := ledger.Add(s.store, wsID, kind, int64(rec.GetFloat("credits")), "pay:"+rec.ID, item); err != nil && !errors.Is(err, ledger.ErrDuplicate) {
 		return err
 	}
 	if kind == ledger.KindPlan {
-		if ws, err := s.app.FindByID(store.Workspaces, wsID); err == nil {
+		if ws, err := s.store.FindByID(store.Workspaces, wsID); err == nil {
 			ws.Set("plan", strings.TrimPrefix(item, "plan:"))
-			_ = s.app.Save(ws)
+			_ = s.store.Save(ws)
 		}
 	}
 	rec.Set("status", "paid")
-	if err := s.app.Save(rec); err != nil {
+	if err := s.store.Save(rec); err != nil {
 		return err
 	}
-	store.AuditLog(s.app, wsID, "gateway:"+rec.GetString("gateway"), "payment.paid", item)
+	store.AuditLog(s.store, wsID, "gateway:"+rec.GetString("gateway"), "payment.paid", item)
 	return nil
 }
 
 func (s *Server) drainInbox() {
-	rs, err := s.app.FindMany(store.Inbox, "processed = 0", "created_at ASC", 100, 0)
+	rs, err := s.store.FindMany(store.Inbox, "processed = 0", "created_at ASC", 100, 0)
 	if err != nil {
 		return
 	}

@@ -96,20 +96,7 @@ func (s *Store) init() error {
 			return fmt.Errorf("sqlite pragma %q: %w", p, err)
 		}
 	}
-	stmts, err := s.entity.ProjectSQLiteDDL()
-	if err != nil {
-		return fmt.Errorf("project entity ddl: %w", err)
-	}
-	for _, stmt := range stmts {
-		if _, err := s.db.ExecContext(ctx, stmt); err != nil {
-			return fmt.Errorf("apply entity ddl: %w; sql=%s", err, stmt)
-		}
-	}
-	_, err = s.db.ExecContext(ctx,
-		`INSERT INTO "_entity_meta" (id, model_name, version, fingerprint, model_json, applied_at) VALUES (1, ?, ?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET model_name=excluded.model_name, version=excluded.version, fingerprint=excluded.fingerprint, model_json=excluded.model_json, applied_at=excluded.applied_at`,
-		s.entity.Model.Name, s.entity.Model.Version, s.entity.Fingerprint, string(s.entity.RawJSON), NowString(),
-	)
-	return err
+	return ApplyEntityDDL(ctx, s.db, s.entity)
 }
 
 // Close closes the underlying SQLite connection.

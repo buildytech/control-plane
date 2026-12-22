@@ -1,0 +1,388 @@
+openapi: 3.1.0
+info:
+  title: BuildYtech Control Plane API
+  version: 0.2.0
+  summary: Agentic SDLC Control Plane HTTP contract (Laravel Go + Entity v3).
+  description: >
+    Language-neutral HTTP API for buildytech/control-plane. Covers health, signed Forge/Signal/Payment
+    webhooks, Forge CI check inspection, Delivery Line orchestration with mandatory human approval
+    gates, agnostic operational signal queries, read-only MCP context provider registry, and the
+    loopback-only provider gateway used by Execution Plane (FactorY) cells.
+  license:
+    name: Apache-2.0
+    url: https://www.apache.org/licenses/LICENSE-2.0
+
+servers:
+  - url: https://{appDomain}
+    description: Public Control Plane host
+    variables:
+      appDomain:
+        default: cp.example.com
+
+security:
+  - sessionCookie: []
+
+paths:
+  /_cp/healthz:
+    get:
+      operationId: getHealthz
+      summary: Control Plane liveness, edition, and license summary
+      security: []
+      responses:
+        "200":
+          description: Service is healthy
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [ok, edition, profile, license]
+                properties:
+                  ok:
+                    type: boolean
+                  edition:
+                    type: string
+                  profile:
+                    type: string
+                  license:
+                    type: object
+                    properties:
+                      tier:
+                        type: string
+                      base:
+                        type: boolean
+                      maxUsers:
+                        type: integer
+                      test:
+                        type: boolean
+
+  /_cp/hooks/github:
+    post:
+      operationId: ingestGitHubWebhook
+      summary: Ingest an HMAC-SHA256 signed GitHub webhook event
+      security: []
+      parameters:
+        - name: X-GitHub-Event
+          in: header
+          required: true
+          schema: { type: string }
+        - name: X-GitHub-Delivery
+          in: header
+          required: true
+          schema: { type: string }
+        - name: X-Hub-Signature-256
+          in: header
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: Duplicate delivery ignored idempotently
+        "202":
+          description: Event accepted and persisted
+        "400":
+          description: Malformed payload or missing header
+        "401":
+          description: Invalid webhook signature
+        "503":
+          description: Webhook secret not configured
+
+  /_cp/hooks/gitlab:
+    post:
+      operationId: ingestGitLabWebhook
+      summary: Ingest a token-verified GitLab or GitVerse webhook event
+      security: []
+      parameters:
+        - name: X-Gitlab-Event
+          in: header
+          required: true
+          schema: { type: string }
+        - name: X-Gitlab-Token
+          in: header
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: Duplicate delivery ignored idempotently
+        "202":
+          description: Event accepted and persisted
+        "401":
+          description: Invalid webhook token
+
+  /_cp/hooks/signals/{adapter}:
+    post:
+      operationId: ingestSignalWebhook
+      summary: Ingest a signed operational signal via a registered SignalAdapter
+      security: []
+      parameters:
+        - name: adapter
+          in: path
+          required: true
+          description: Registered adapter name (for example, generic or sentry)
+          schema: { type: string }
+      responses:
+        "200":
+          description: Duplicate signal ignored idempotently
+        "202":
+          description: Signal normalized to SignalEnvelope and persisted
+        "400":
+          description: Malformed signal payload
+        "401":
+          description: Invalid signal webhook signature
+        "404":
+          description: Unknown signal adapter
+
+  /_cp/hooks/{gateway}:
+    post:
+      operationId: ingestPaymentWebhook
+      summary: Ingest a payment gateway webhook (YooKassa, Robokassa, or test checkout)
+      security: []
+      parameters:
+        - name: gateway
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: Payment event recorded and applied
+
+  /_cp/api/forge/events:
+    get:
+      operationId: listForgeEvents
+      summary: List persisted Forge webhook events
+      parameters:
+        - name: repo
+          in: query
+          schema: { type: string }
+        - name: limit
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 200 }
+      responses:
+        "200":
+          description: Persisted Forge events
+        "401":
+          description: Authentication required
+
+  /_cp/api/forge/checks:
+    get:
+      operationId: listForgeChecks
+      summary: Query live GitHub CI check runs for a repository commit SHA
+      parameters:
+        - name: repo
+          in: query
+          required: true
+          schema: { type: string }
+        - name: sha
+          in: query
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: Commit check runs summary
+        "401":
+          description: Authentication required
+
+  /_cp/api/delivery/runs:
+    get:
+      operationId: listDeliveryRuns
+      summary: List Delivery Line runs visible to the authenticated user
+      parameters:
+        - name: workspaceId
+          in: query
+          schema: { type: string }
+        - name: status
+          in: query
+          schema: { type: string }
+      responses:
+        "200":
+          description: Delivery Line run list
+        "401":
+          description: Authentication required
+    post:
+      operationId: createDeliveryRun
+      summary: Start a Delivery Line run (Intake -> Spec -> Plan -> Code -> Verify -> awaiting_approval)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [workspaceId, repo, goal]
+              properties:
+                workspaceId: { type: string }
+                repo: { type: string }
+                branch: { type: string }
+                sha: { type: string }
+                goal: { type: string }
+      responses:
+        "201":
+          description: Delivery Line run created
+        "401":
+          description: Authentication required
+
+  /_cp/api/delivery/runs/{id}:
+    get:
+      operationId: getDeliveryRun
+      summary: Get a single Delivery Line run by ID
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: Delivery Line run details
+        "404":
+          description: Run not found
+
+  /_cp/api/delivery/runs/{id}/approve:
+    post:
+      operationId: approveDeliveryRun
+      summary: Human approval gate — approve a run in awaiting_approval state
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: Run approved
+        "409":
+          description: Run is not in awaiting_approval state
+
+  /_cp/api/delivery/runs/{id}/cancel:
+    post:
+      operationId: cancelDeliveryRun
+      summary: Cancel an active or pending Delivery Line run
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: Run canceled
+
+  /_cp/api/signals:
+    get:
+      operationId: listSignals
+      summary: List normalized operational signals
+      parameters:
+        - name: source
+          in: query
+          schema: { type: string }
+        - name: severity
+          in: query
+          schema: { type: string, enum: [info, low, medium, high, critical] }
+        - name: limit
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 200 }
+      responses:
+        "200":
+          description: Normalized operational signal list
+        "401":
+          description: Authentication required
+
+  /_cp/api/signals/{id}:
+    get:
+      operationId: getSignal
+      summary: Retrieve a single operational signal by ID
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: Signal record
+        "404":
+          description: Signal not found
+
+  /_cp/api/context/providers:
+    get:
+      operationId: listContextProviders
+      summary: List registered read-only MCP context providers for the user's workspaces
+      parameters:
+        - name: workspaceId
+          in: query
+          schema: { type: string }
+      responses:
+        "200":
+          description: Context provider list
+        "401":
+          description: Authentication required
+    post:
+      operationId: upsertContextProvider
+      summary: Create or update a read-only MCP context provider
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [workspaceId, name, url, egressHosts]
+              properties:
+                workspaceId: { type: string }
+                name: { type: string }
+                url: { type: string, format: uri }
+                egressHosts:
+                  type: array
+                  items: { type: string }
+                allowedTools:
+                  type: array
+                  items: { type: string }
+                readOnly: { type: boolean, default: true }
+                authSecretRef: { type: string }
+                enabled: { type: boolean, default: true }
+      responses:
+        "200":
+          description: Provider updated
+        "201":
+          description: Provider created
+
+  /_cp/api/context/providers/{id}:
+    delete:
+      operationId: deleteContextProvider
+      summary: Delete a registered MCP context provider
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: Provider deleted
+        "404":
+          description: Provider not found
+
+  /gw/{provider}/{path}:
+    post:
+      operationId: proxyProviderGateway
+      summary: Loopback-only metered LLM and MCP provider gateway for Execution Plane cells
+      security:
+        - cellGatewayKey: []
+      parameters:
+        - name: provider
+          in: path
+          required: true
+          schema: { type: string }
+        - name: path
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: Proxied upstream response
+        "402":
+          description: Workspace credit balance exhausted
+        "404":
+          description: Rejected external (non-loopback) request or unknown provider
+
+components:
+  securitySchemes:
+    sessionCookie:
+      type: apiKey
+      in: cookie
+      name: cp_session
+    cellGatewayKey:
+      type: http
+      scheme: bearer
+      description: Scoped FACTORY_GW_KEY minted per workspace cell
