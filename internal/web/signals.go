@@ -11,9 +11,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/pocketbase/dbx"
-	"github.com/pocketbase/pocketbase/core"
-	"github.com/pocketbase/pocketbase/tools/types"
 
 	"github.com/buildytech/control-plane/internal/delivery"
 	"github.com/buildytech/control-plane/internal/signals"
@@ -82,24 +79,15 @@ func (s *Server) signalWebhook(w http.ResponseWriter, r *http.Request, adapterNa
 	}
 
 	// Deduplicate by (source, delivery_id).
-	if existing, err := s.app.FindFirstRecordByFilter(
-		store.Signals,
-		"source = {:src} && delivery_id = {:did}",
-		dbx.Params{"src": env.Source, "did": env.ID},
-	); err == nil && existing != nil {
+	if existing, err := s.app.FindFirst(store.Signals, "source = ? AND delivery_id = ?", env.Source, env.ID); err == nil && existing != nil {
 		writeJSON(w, http.StatusOK, map[string]any{
 			"status": "duplicate",
-			"id":     existing.Id,
+			"id":     existing.ID,
 		})
 		return
 	}
 
-	col, err := s.app.FindCollectionByNameOrId(store.Signals)
-	if err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]any{"error": "signals collection unavailable"})
-		return
-	}
-	rec := core.NewRecord(col)
+	rec := s.app.NewRecord(store.Signals)
 	rec.Set("delivery_id", env.ID)
 	rec.Set("source", env.Source)
 	rec.Set("adapter", adapter.Name())
@@ -115,21 +103,17 @@ func (s *Server) signalWebhook(w http.ResponseWriter, r *http.Request, adapterNa
 	if len(env.Links) > 0 {
 		rec.Set("links_json", env.Links)
 	}
-	if dt, err := types.ParseDateTime(env.OccurredAt.UTC()); err == nil {
-		rec.Set("occurred_at", dt)
+	if !env.OccurredAt.IsZero() {
+		rec.Set("occurred_at", env.OccurredAt.UTC())
 	}
 	rec.Set("received_at", store.Now())
 
 	if err := s.app.Save(rec); err != nil {
 		// Handle concurrent duplicate race gracefully.
-		if existing, ferr := s.app.FindFirstRecordByFilter(
-			store.Signals,
-			"source = {:src} && delivery_id = {:did}",
-			dbx.Params{"src": env.Source, "did": env.ID},
-		); ferr == nil && existing != nil {
+		if existing, ferr := s.app.FindFirst(store.Signals, "source = ? AND delivery_id = ?", env.Source, env.ID); ferr == nil && existing != nil {
 			writeJSON(w, http.StatusOK, map[string]any{
 				"status": "duplicate",
-				"id":     existing.Id,
+				"id":     existing.ID,
 			})
 			return
 		}
@@ -139,12 +123,12 @@ func (s *Server) signalWebhook(w http.ResponseWriter, r *http.Request, adapterNa
 	}
 
 	store.AuditLog(s.app, "", "signal:"+adapter.Name(), "signal.ingest",
-		fmt.Sprintf("id=%s source=%s kind=%s severity=%s repo=%s fp=%s", rec.Id, env.Source, env.Kind, env.Severity, env.TargetRepo, env.Fingerprint))
+		fmt.Sprintf("id=%s source=%s kind=%s severity=%s repo=%s fp=%s", rec.ID, env.Source, env.Kind, env.Severity, env.TargetRepo, env.Fingerprint))
 
-	triggered := s.handleSignalForDelivery(env, rec.Id)
+	triggered := s.handleSignalForDelivery(env, rec.ID)
 	writeJSON(w, http.StatusAccepted, map[string]any{
 		"status":            "accepted",
-		"id":                rec.Id,
+		"id":                rec.ID,
 		"deliveryTriggered": triggered,
 	})
 }
@@ -165,10 +149,10 @@ func (s *Server) handleSignalForDelivery(env signals.SignalEnvelope, signalRecor
 		return false
 	}
 	repo := strings.TrimSpace(env.TargetRepo)
-	binding, err := s.app.FindFirstRecordByFilter(
+	binding, err := s.app.FindFirst(
 		store.ForgeBindings,
-		"repo_full_name = {:repo} && enabled = true",
-		dbx.Params{"repo": repo},
+		"repo_full_name = ? AND enabled = 1",
+		repo,
 	)
 	if err != nil || binding == nil {
 		return false
@@ -206,26 +190,26 @@ func (s *Server) signalsAPI(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var clauses []string
-	params := dbx.Params{}
+	var args []any
 	if src := strings.TrimSpace(q.Get("source")); src != "" {
-		clauses = append(clauses, "source = {:src}")
-		params["src"] = src
+		clauses = append(clauses, "source = ?")
+		args = append(args, src)
+	}
+	if kind := strings.TrimSpace(q.Get("kind")); kind != "" {
+		clauses = append(clauses, "kind = ?")
+		args = append(args, kind)
+	}
+	if sev := strings.TrimSpace(q.Get("severity")); sev != "" {
+		clauses = append(clauses, "severity = ?")
+		args = append(args, sev)
 	}
 	if repo := strings.TrimSpace(q.Get("repo")); repo != "" {
-		clauses = append(clauses, "target_repo = {:repo}")
-		params["repo"] = repo
+		clauses = append(clauses, "target_repo = ?")
+		args = append(args, repo)
 	}
-	if kind := strings.ToLower(strings.TrimSpace(q.Get("kind"))); kind != "" {
-		clauses = append(clauses, "kind = {:kind}")
-		params["kind"] = kind
-	}
-	if sev := strings.ToLower(strings.TrimSpace(q.Get("severity"))); sev != "" {
-		clauses = append(clauses, "severity = {:sev}")
-		params["sev"] = sev
-	}
+	filter := strings.Join(clauses, " AND ")
 
-	filter := strings.Join(clauses, " && ")
-	recs, err := s.app.FindRecordsByFilter(store.Signals, filter, "-created", limit, 0, params)
+	recs, err := s.app.FindMany(store.Signals, filter, "created_at DESC", limit, 0, args...)
 	if err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]any{"error": "failed to query signals"})
 		return
@@ -237,7 +221,7 @@ func (s *Server) signalsAPI(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"signals": out})
 }
 
-func signalRecordToDTO(rec *core.Record) SignalDTO {
+func signalRecordToDTO(rec *store.Record) SignalDTO {
 	var attrs map[string]any
 	if raw := rec.GetString("attributes_json"); raw != "" && raw != "null" {
 		_ = json.Unmarshal([]byte(raw), &attrs)
@@ -247,15 +231,15 @@ func signalRecordToDTO(rec *core.Record) SignalDTO {
 		_ = json.Unmarshal([]byte(raw), &links)
 	}
 	occ := ""
-	if dt := rec.GetDateTime("occurred_at"); !dt.IsZero() {
-		occ = dt.Time().UTC().Format(time.RFC3339)
+	if dt := rec.GetTime("occurred_at"); !dt.IsZero() {
+		occ = dt.UTC().Format(time.RFC3339)
 	}
 	recv := ""
-	if dt := rec.GetDateTime("received_at"); !dt.IsZero() {
-		recv = dt.Time().UTC().Format(time.RFC3339)
+	if dt := rec.GetTime("received_at"); !dt.IsZero() {
+		recv = dt.UTC().Format(time.RFC3339)
 	}
 	return SignalDTO{
-		ID:          rec.Id,
+		ID:          rec.ID,
 		DeliveryID:  rec.GetString("delivery_id"),
 		Source:      rec.GetString("source"),
 		Adapter:     rec.GetString("adapter"),

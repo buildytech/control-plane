@@ -1,6 +1,6 @@
 # control-plane
 
-The SaaS control plane of VibeChat editions: one Go binary with PocketBase inside. It implements
+The SaaS control plane of VibeChat editions: one Go binary backed by an Entity v3 (`urn:smarty-cab:entity:3`) SQLite store. It implements
 [ADR 0003 "Editions"](https://github.com/buildytech/vibechat-desktop/blob/main/docs/adr/0003-editions.md) and is measured
 against the pilot [SLOs](https://github.com/buildytech/vibechat-desktop/blob/main/docs/slo.md).
 
@@ -15,7 +15,7 @@ schema cannot express are one compatibility table, `internal/edition/compat.go` 
 ```mermaid
 flowchart LR
   B[Browser] -->|https| CP[control-plane]
-  CP -->|/_cp: accounts, credits, payments, projects| PB[(PocketBase)]
+  CP -->|/_cp: accounts, credits, payments, projects| DB[(Entity v3 SQLite)]
   CP -->|proxy, Bearer host token (/v1/*)| C1[cell: factory-server]
   CP -->|proxy (/v1/*)| C2[cell: factory-server]
   C1 -->|/gw/provider/v1, per-cell token| GW[gateway in control-plane]
@@ -29,7 +29,7 @@ flowchart LR
 | Part | Package | Notes |
 | --- | --- | --- |
 | Edition loader | `internal/edition`, `schemas/` | JSON Schema plus the compatibility table (profile x license tier, license host, RU contour, Cursor in SaaS, Sber GigaChat (`providers[].gigachat.scope`, private profiles only, key `VIBECHAT_GIGACHAT_AUTH_KEY`); every rule has an id, an error and a hint), `security: basic|hardware|max`, `edition migrate`; fail-closed rules (RU contour: Pi and RU providers only, data in RU, YooKassa in RUB; EU: Robokassa). |
-| Sign-in | `internal/auth`, `internal/web` | `pocketbase` adapter (email and password, invite code, consent) and `oidc` adapter (any issuer in `auth.issuers[]`, client registered by RFC 7591 dynamic registration, PKCE, nonce). |
+| Sign-in | `internal/auth`, `internal/web` | `local` adapter (email and password, invite code, consent) and `oidc` adapter (any issuer in `auth.issuers[]`, client registered by RFC 7591 dynamic registration, PKCE, nonce). |
 | Moderation | `internal/web` | Invite-only sign-up, questionnaire, manual approval (`control-plane approve`), pre-approved invites. |
 | Workspaces, members, projects | `internal/web`, `internal/store` | Projects are created from the edition's templates inside the cell; plan limits (projects, members, sleep) from `plans[].limits`. |
 | Credits ledger | `internal/ledger` | Append-only, unique ref per entry: a replayed webhook or usage record never counts twice. |
@@ -70,7 +70,7 @@ file. The running server does not read `CURSOR_API_KEY` from its environment. Th
 Settings > Agents.
 
 Routes on the public host: `/_cp/` account UI, `/_cp/hooks/<gateway>` payment webhooks, `/_cp/healthz`, `/p/<slug>/`
-published sites, everything else proxied to the signed-in user's own cell. `/gw/`, the PocketBase admin `/_/` and
+published sites, everything else proxied to the signed-in user's own cell. `/gw/` and
 `/api/` answer only on the machine itself.
 
 ## Licenses (ADR 0004)
@@ -149,7 +149,7 @@ The control plane includes built-in, stdlib-only code forge integrations (`inter
 
 - **GitHub App authentication**: RS256 JWT signing from a PKCS#1 or PKCS#8 RSA private key (`CP_GITHUB_APP_ID` + `CP_GITHUB_APP_PRIVATE_KEY_FILE` or `CP_GITHUB_APP_PRIVATE_KEY`), exchanging JWTs for short-lived, scope-narrowed installation access tokens with thread-safe in-memory caching and automatic refresh before expiry.
 - **Signed Webhook intake**:
-  - `POST /_cp/hooks/github` — verifies `X-Hub-Signature-256` (HMAC-SHA256, constant-time) with `CP_GITHUB_WEBHOOK_SECRET`, normalizes SDLC events (`issues`, `pull_request`, `pull_request_review`, `pull_request_review_comment`, `issue_comment`, `check_run`, `check_suite`, `workflow_run`), and deduplicates deliveries by `(provider, delivery_id)` in the PocketBase `forge_events` collection (fail-closed `503` if unconfigured, `401` on invalid signature, `200` on duplicate delivery, `202` on accepted new event).
+  - `POST /_cp/hooks/github` — verifies `X-Hub-Signature-256` (HMAC-SHA256, constant-time) with `CP_GITHUB_WEBHOOK_SECRET`, normalizes SDLC events (`issues`, `pull_request`, `pull_request_review`, `pull_request_review_comment`, `issue_comment`, `check_run`, `check_suite`, `workflow_run`), and deduplicates deliveries by `(provider, delivery_id)` in the Entity v3 `forge_events` collection (fail-closed `503` if unconfigured, `401` on invalid signature, `200` on duplicate delivery, `202` on accepted new event).
   - `POST /_cp/hooks/gitlab` — verifies GitLab and GitVerse webhooks via `X-Gitlab-Token` / `X-GitVerse-Token` or HMAC-SHA256 signature headers using `CP_GITLAB_WEBHOOK_SECRET`.
 - **Authenticated Control Plane Forge API**:
   - `GET /_cp/api/forge/events` — lists recent normalized webhook events (filterable by `repo`, `provider`, `event_type`, `limit`).
@@ -194,7 +194,7 @@ stack, or KPI lock-in through three canonical contracts (see `docs/adr/0002-agno
 ## Test stands
 
 `scripts/box-stands.sh` starts saas-ru, saas-eu, a private-browser server, the test issuer, the edge and an ngrok tunnel on
-one box; `scripts/e2e_stands.py` signs up (pocketbase and OIDC), pays through the fake checkouts, creates Svelte, React
+one box; `scripts/e2e_stands.py` signs up (local and OIDC), pays through the fake checkouts, creates Svelte, React
 and Go templ projects, lets Pi build a site through the gateway, publishes it and checks export, sleep and wake.
 
 ## Not done yet

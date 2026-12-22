@@ -11,15 +11,13 @@ import (
 	"strings"
 	"time"
 
-	"github.com/pocketbase/dbx"
-	"github.com/pocketbase/pocketbase/core"
 
 	"github.com/buildytech/control-plane/internal/billing"
 	"github.com/buildytech/control-plane/internal/ledger"
 	"github.com/buildytech/control-plane/internal/store"
 )
 
-func (s *Server) buy(w http.ResponseWriter, r *http.Request, u, ws *core.Record) {
+func (s *Server) buy(w http.ResponseWriter, r *http.Request, u, ws *store.Record) {
 	if s.pay == nil {
 		http.Error(w, "this edition has no billing", http.StatusNotFound)
 		return
@@ -48,9 +46,8 @@ func (s *Server) buy(w http.ResponseWriter, r *http.Request, u, ws *core.Record)
 		http.Error(w, "unknown item", http.StatusBadRequest)
 		return
 	}
-	col, _ := s.app.FindCollectionByNameOrId(store.Payments)
-	rec := core.NewRecord(col)
-	rec.Set("workspace", ws.Id)
+	rec := s.app.NewRecord(store.Payments)
+	rec.Set("workspace", ws.ID)
 	rec.Set("gateway", s.pay.Name())
 	rec.Set("status", "pending")
 	rec.Set("amount", amount)
@@ -63,7 +60,7 @@ func (s *Server) buy(w http.ResponseWriter, r *http.Request, u, ws *core.Record)
 		http.Error(w, "payment record: "+err.Error(), http.StatusInternalServerError)
 		return
 	}
-	p := billing.Payment{ID: rec.Id, InvID: inv, Amount: amount, Currency: s.ed.Billing.Currency, Description: desc, Email: u.Email(), ReturnURL: s.cfg.PublicURL + "/_cp/?paid=" + rec.Id}
+	p := billing.Payment{ID: rec.ID, InvID: inv, Amount: amount, Currency: s.ed.Billing.Currency, Description: desc, Email: u.Email(), ReturnURL: s.cfg.PublicURL + "/_cp/?paid=" + rec.ID}
 	url, ext, err := s.pay.Create(r.Context(), p)
 	if err != nil {
 		rec.Set("status", "failed")
@@ -74,12 +71,12 @@ func (s *Server) buy(w http.ResponseWriter, r *http.Request, u, ws *core.Record)
 	rec.Set("external_id", ext)
 	rec.Set("confirm_url", url)
 	_ = s.app.Save(rec)
-	store.AuditLog(s.app, ws.Id, u.Id, "payment.create", item)
+	store.AuditLog(s.app, ws.ID, u.ID, "payment.create", item)
 	http.Redirect(w, r, url, http.StatusSeeOther)
 }
 
-func (s *Server) paymentOf(rec *core.Record) billing.Payment {
-	return billing.Payment{ID: rec.Id, InvID: int64(rec.GetInt("inv_id")), Amount: rec.GetFloat("amount"), Currency: rec.GetString("currency")}
+func (s *Server) paymentOf(rec *store.Record) billing.Payment {
+	return billing.Payment{ID: rec.ID, InvID: int64(rec.GetInt("inv_id")), Amount: rec.GetFloat("amount"), Currency: rec.GetString("currency")}
 }
 
 var fakeTpl = template.Must(template.New("fake").Parse(`<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
@@ -90,19 +87,19 @@ var fakeTpl = template.Must(template.New("fake").Parse(`<!doctype html><html><he
 
 // fakePay is the stand-in checkout of fake mode: "Pay" delivers the gateway's webhook to our own hook endpoint over
 // HTTP, so the parser, the inbox and the ledger run exactly as with the real gateway.
-func (s *Server) fakePay(w http.ResponseWriter, r *http.Request, u, ws *core.Record, rest string) {
+func (s *Server) fakePay(w http.ResponseWriter, r *http.Request, u, ws *store.Record, rest string) {
 	if s.pay == nil || s.pay.Live() {
 		http.NotFound(w, r)
 		return
 	}
 	_, id, _ := strings.Cut(rest, "/")
-	rec, err := s.app.FindRecordById(store.Payments, id)
-	if err != nil || rec.GetString("workspace") != ws.Id {
+	rec, err := s.app.FindByID(store.Payments, id)
+	if err != nil || rec.GetString("workspace") != ws.ID {
 		http.NotFound(w, r)
 		return
 	}
 	if r.Method == http.MethodGet {
-		_ = fakeTpl.Execute(w, map[string]any{"Gateway": s.pay.Name(), "Amount": rec.GetFloat("amount"), "Currency": rec.GetString("currency"), "ID": rec.Id, "Item": rec.GetString("item")})
+		_ = fakeTpl.Execute(w, map[string]any{"Gateway": s.pay.Name(), "Amount": rec.GetFloat("amount"), "Currency": rec.GetString("currency"), "ID": rec.ID, "Item": rec.GetString("item")})
 		return
 	}
 	ct, body, err := s.pay.FakeWebhook(s.paymentOf(rec), rec.GetString("external_id"))
@@ -122,7 +119,7 @@ func (s *Server) fakePay(w http.ResponseWriter, r *http.Request, u, ws *core.Rec
 		http.Error(w, fmt.Sprintf("webhook answered HTTP %d", res.StatusCode), http.StatusBadGateway)
 		return
 	}
-	http.Redirect(w, r, "/_cp/?paid="+rec.Id, http.StatusSeeOther)
+	http.Redirect(w, r, "/_cp/?paid="+rec.ID, http.StatusSeeOther)
 }
 
 // webhook: verify, store in the inbox (accepted), then apply; a failed apply stays in the inbox for the retry loop.
@@ -159,10 +156,9 @@ func (s *Server) webhook(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "rejected", http.StatusBadRequest)
 		return
 	}
-	col, _ := s.app.FindCollectionByNameOrId(store.Inbox)
-	in, err := s.app.FindFirstRecordByFilter(store.Inbox, "event_id = {:e}", dbx.Params{"e": ev.EventID})
+	in, err := s.app.FindFirst(store.Inbox, "event_id = ?", ev.EventID)
 	if err != nil {
-		in = core.NewRecord(col)
+		in = s.app.NewRecord(store.Inbox)
 		in.Set("gateway", gw)
 		in.Set("event_id", ev.EventID)
 		in.Set("payload", map[string]any{"paymentId": ev.PaymentID, "status": ev.Status, "amount": ev.Amount, "currency": ev.Currency})
@@ -177,7 +173,7 @@ func (s *Server) webhook(w http.ResponseWriter, r *http.Request) {
 	s.pay.Ack(w, ev)
 }
 
-func (s *Server) apply(in *core.Record, ev billing.Event) {
+func (s *Server) apply(in *store.Record, ev billing.Event) {
 	err := s.applyEvent(ev)
 	if err != nil {
 		in.Set("error", err.Error())
@@ -189,7 +185,7 @@ func (s *Server) apply(in *core.Record, ev billing.Event) {
 }
 
 func (s *Server) applyEvent(ev billing.Event) error {
-	rec, err := s.app.FindRecordById(store.Payments, ev.PaymentID)
+	rec, err := s.app.FindByID(store.Payments, ev.PaymentID)
 	if err != nil {
 		return fmt.Errorf("unknown payment %s", ev.PaymentID)
 	}
@@ -213,11 +209,11 @@ func (s *Server) applyEvent(ev billing.Event) error {
 	if strings.HasPrefix(item, "plan:") {
 		kind = ledger.KindPlan
 	}
-	if err := ledger.Add(s.app, wsID, kind, int64(rec.GetFloat("credits")), "pay:"+rec.Id, item); err != nil && !errors.Is(err, ledger.ErrDuplicate) {
+	if err := ledger.Add(s.app, wsID, kind, int64(rec.GetFloat("credits")), "pay:"+rec.ID, item); err != nil && !errors.Is(err, ledger.ErrDuplicate) {
 		return err
 	}
 	if kind == ledger.KindPlan {
-		if ws, err := s.app.FindRecordById(store.Workspaces, wsID); err == nil {
+		if ws, err := s.app.FindByID(store.Workspaces, wsID); err == nil {
 			ws.Set("plan", strings.TrimPrefix(item, "plan:"))
 			_ = s.app.Save(ws)
 		}
@@ -231,7 +227,7 @@ func (s *Server) applyEvent(ev billing.Event) error {
 }
 
 func (s *Server) drainInbox() {
-	rs, err := s.app.FindRecordsByFilter(store.Inbox, "processed = false", "created", 100, 0)
+	rs, err := s.app.FindMany(store.Inbox, "processed = 0", "created_at ASC", 100, 0)
 	if err != nil {
 		return
 	}

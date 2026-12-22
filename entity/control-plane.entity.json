@@ -1,0 +1,1010 @@
+{
+  "$schema": "urn:smarty-cab:entity:3",
+  "version": 3,
+  "name": "controlPlane",
+  "collections": [
+    {
+      "name": "users",
+      "title": "Users",
+      "idStrategy": "ulid",
+      "timestamps": true,
+      "fields": [
+        {
+          "name": "email",
+          "type": "string",
+          "format": "email",
+          "required": true,
+          "unique": true
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "default": ""
+        },
+        {
+          "name": "passwordHash",
+          "type": "string",
+          "default": ""
+        },
+        {
+          "name": "isSuperuser",
+          "type": "boolean",
+          "default": false
+        }
+      ]
+    },
+    {
+      "name": "workspaces",
+      "title": "Workspaces",
+      "idStrategy": "ulid",
+      "timestamps": true,
+      "fields": [
+        {
+          "name": "name",
+          "type": "string",
+          "required": true
+        },
+        {
+          "name": "plan",
+          "type": "string",
+          "default": ""
+        },
+        {
+          "name": "ownerRef",
+          "type": "belongsTo",
+          "target": "users",
+          "foreignKey": "owner",
+          "onDelete": "cascade",
+          "required": true
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "default": ""
+        }
+      ]
+    },
+    {
+      "name": "members",
+      "title": "Workspace Members",
+      "idStrategy": "ulid",
+      "timestamps": true,
+      "fields": [
+        {
+          "name": "workspaceRef",
+          "type": "belongsTo",
+          "target": "workspaces",
+          "foreignKey": "workspace",
+          "onDelete": "cascade",
+          "required": true
+        },
+        {
+          "name": "userRef",
+          "type": "belongsTo",
+          "target": "users",
+          "foreignKey": "user",
+          "onDelete": "cascade",
+          "required": true
+        },
+        {
+          "name": "role",
+          "type": "string",
+          "required": true
+        }
+      ],
+      "indexes": [
+        {
+          "fields": [
+            "workspaceRef",
+            "userRef"
+          ],
+          "unique": true
+        }
+      ]
+    },
+    {
+      "name": "cells",
+      "title": "Execution Cells",
+      "idStrategy": "ulid",
+      "timestamps": true,
+      "fields": [
+        {
+          "name": "workspaceRef",
+          "type": "belongsTo",
+          "target": "workspaces",
+          "foreignKey": "workspace",
+          "onDelete": "cascade",
+          "required": true
+        },
+        {
+          "name": "driver",
+          "type": "string",
+          "required": true
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "required": true
+        },
+        {
+          "name": "apiPort",
+          "type": "integer",
+          "default": 0
+        },
+        {
+          "name": "previewPort",
+          "type": "integer",
+          "default": 0
+        },
+        {
+          "name": "dataDir",
+          "type": "string",
+          "default": ""
+        },
+        {
+          "name": "hostToken",
+          "type": "string",
+          "default": ""
+        },
+        {
+          "name": "gwTokenHash",
+          "type": "string",
+          "default": ""
+        },
+        {
+          "name": "lastActive",
+          "type": "timestamp",
+          "nullable": true
+        },
+        {
+          "name": "lastWakeMs",
+          "type": "integer",
+          "default": 0
+        }
+      ],
+      "indexes": [
+        {
+          "fields": [
+            "workspaceRef"
+          ],
+          "unique": true
+        }
+      ]
+    },
+    {
+      "name": "projects",
+      "title": "Projects",
+      "idStrategy": "ulid",
+      "timestamps": true,
+      "fields": [
+        {
+          "name": "workspaceRef",
+          "type": "belongsTo",
+          "target": "workspaces",
+          "foreignKey": "workspace",
+          "onDelete": "cascade",
+          "required": true
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "required": true
+        },
+        {
+          "name": "template",
+          "type": "string",
+          "required": true
+        },
+        {
+          "name": "cellProjectId",
+          "type": "string",
+          "default": ""
+        },
+        {
+          "name": "publishedSlug",
+          "type": "string",
+          "nullable": true,
+          "unique": true
+        },
+        {
+          "name": "publishedAt",
+          "type": "timestamp",
+          "nullable": true
+        }
+      ]
+    },
+    {
+      "name": "ledger",
+      "title": "Credits Ledger",
+      "idStrategy": "ulid",
+      "timestamps": true,
+      "fields": [
+        {
+          "name": "workspaceRef",
+          "type": "belongsTo",
+          "target": "workspaces",
+          "foreignKey": "workspace",
+          "onDelete": "cascade",
+          "required": true
+        },
+        {
+          "name": "kind",
+          "type": "string",
+          "required": true
+        },
+        {
+          "name": "amount",
+          "type": "integer",
+          "default": 0
+        },
+        {
+          "name": "ref",
+          "type": "string",
+          "required": true,
+          "unique": true
+        },
+        {
+          "name": "note",
+          "type": "string",
+          "default": ""
+        }
+      ]
+    },
+    {
+      "name": "payments",
+      "title": "Payments",
+      "idStrategy": "ulid",
+      "timestamps": true,
+      "fields": [
+        {
+          "name": "workspaceRef",
+          "type": "belongsTo",
+          "target": "workspaces",
+          "foreignKey": "workspace",
+          "onDelete": "cascade",
+          "required": true
+        },
+        {
+          "name": "gateway",
+          "type": "string",
+          "required": true
+        },
+        {
+          "name": "externalId",
+          "type": "string",
+          "default": ""
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "required": true
+        },
+        {
+          "name": "amount",
+          "type": "integer",
+          "default": 0
+        },
+        {
+          "name": "currency",
+          "type": "string",
+          "required": true
+        },
+        {
+          "name": "credits",
+          "type": "integer",
+          "default": 0
+        },
+        {
+          "name": "item",
+          "type": "string",
+          "required": true
+        },
+        {
+          "name": "confirmUrl",
+          "type": "string",
+          "default": ""
+        },
+        {
+          "name": "invId",
+          "type": "integer",
+          "default": 0
+        }
+      ]
+    },
+    {
+      "name": "inbox",
+      "title": "Payment Webhook Inbox",
+      "idStrategy": "ulid",
+      "timestamps": true,
+      "fields": [
+        {
+          "name": "gateway",
+          "type": "string",
+          "required": true
+        },
+        {
+          "name": "payload",
+          "type": "json",
+          "default": {}
+        },
+        {
+          "name": "eventId",
+          "type": "string",
+          "default": ""
+        },
+        {
+          "name": "processed",
+          "type": "boolean",
+          "default": false
+        },
+        {
+          "name": "error",
+          "type": "text",
+          "default": ""
+        }
+      ]
+    },
+    {
+      "name": "usage",
+      "title": "Model Gateway Usage",
+      "idStrategy": "ulid",
+      "timestamps": true,
+      "fields": [
+        {
+          "name": "workspaceRef",
+          "type": "belongsTo",
+          "target": "workspaces",
+          "foreignKey": "workspace",
+          "onDelete": "cascade",
+          "required": true
+        },
+        {
+          "name": "provider",
+          "type": "string",
+          "required": true
+        },
+        {
+          "name": "model",
+          "type": "string",
+          "default": ""
+        },
+        {
+          "name": "promptTokens",
+          "type": "integer",
+          "default": 0
+        },
+        {
+          "name": "completionTokens",
+          "type": "integer",
+          "default": 0
+        },
+        {
+          "name": "reportedCostUsd",
+          "type": "decimal",
+          "precision": 18,
+          "scale": 6,
+          "default": "0.000000"
+        },
+        {
+          "name": "credits",
+          "type": "integer",
+          "default": 0
+        },
+        {
+          "name": "ms",
+          "type": "integer",
+          "default": 0
+        },
+        {
+          "name": "status",
+          "type": "integer",
+          "default": 0
+        }
+      ]
+    },
+    {
+      "name": "audit",
+      "title": "Audit Log",
+      "idStrategy": "ulid",
+      "timestamps": true,
+      "fields": [
+        {
+          "name": "workspaceId",
+          "type": "string",
+          "default": ""
+        },
+        {
+          "name": "actor",
+          "type": "string",
+          "default": ""
+        },
+        {
+          "name": "action",
+          "type": "string",
+          "required": true
+        },
+        {
+          "name": "detail",
+          "type": "text",
+          "default": ""
+        }
+      ]
+    },
+    {
+      "name": "invites",
+      "title": "Invites",
+      "idStrategy": "ulid",
+      "timestamps": true,
+      "fields": [
+        {
+          "name": "codeHash",
+          "type": "string",
+          "required": true,
+          "unique": true
+        },
+        {
+          "name": "note",
+          "type": "string",
+          "default": ""
+        },
+        {
+          "name": "usedBy",
+          "type": "string",
+          "default": ""
+        },
+        {
+          "name": "approved",
+          "type": "boolean",
+          "default": false
+        }
+      ]
+    },
+    {
+      "name": "applications",
+      "title": "Access Applications",
+      "idStrategy": "ulid",
+      "timestamps": true,
+      "fields": [
+        {
+          "name": "userRef",
+          "type": "belongsTo",
+          "target": "users",
+          "foreignKey": "user",
+          "onDelete": "cascade",
+          "required": true
+        },
+        {
+          "name": "about",
+          "type": "text",
+          "default": ""
+        },
+        {
+          "name": "goal",
+          "type": "text",
+          "default": ""
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "required": true
+        }
+      ]
+    },
+    {
+      "name": "identities",
+      "title": "External OIDC Identities",
+      "idStrategy": "ulid",
+      "timestamps": true,
+      "fields": [
+        {
+          "name": "userRef",
+          "type": "belongsTo",
+          "target": "users",
+          "foreignKey": "user",
+          "onDelete": "cascade",
+          "required": true
+        },
+        {
+          "name": "issuer",
+          "type": "string",
+          "required": true
+        },
+        {
+          "name": "sub",
+          "type": "string",
+          "required": true
+        }
+      ],
+      "indexes": [
+        {
+          "fields": [
+            "issuer",
+            "sub"
+          ],
+          "unique": true
+        }
+      ]
+    },
+    {
+      "name": "oidcClients",
+      "title": "Dynamic OIDC Clients",
+      "idStrategy": "ulid",
+      "timestamps": true,
+      "fields": [
+        {
+          "name": "issuer",
+          "type": "string",
+          "required": true
+        },
+        {
+          "name": "clientId",
+          "type": "string",
+          "required": true
+        },
+        {
+          "name": "clientSecret",
+          "type": "string",
+          "default": ""
+        },
+        {
+          "name": "redirectUri",
+          "type": "string",
+          "required": true
+        }
+      ],
+      "indexes": [
+        {
+          "fields": [
+            "issuer",
+            "redirectUri"
+          ],
+          "unique": true
+        }
+      ]
+    },
+    {
+      "name": "loginLinks",
+      "title": "Emergency Login Links",
+      "idStrategy": "ulid",
+      "timestamps": true,
+      "fields": [
+        {
+          "name": "userRef",
+          "type": "belongsTo",
+          "target": "users",
+          "foreignKey": "user",
+          "onDelete": "cascade",
+          "required": true
+        },
+        {
+          "name": "tokenHash",
+          "type": "string",
+          "required": true,
+          "unique": true
+        },
+        {
+          "name": "expires",
+          "type": "integer",
+          "default": 0
+        },
+        {
+          "name": "used",
+          "type": "boolean",
+          "default": false
+        }
+      ]
+    },
+    {
+      "name": "forgeEvents",
+      "title": "Forge Webhook Events",
+      "idStrategy": "ulid",
+      "timestamps": true,
+      "fields": [
+        {
+          "name": "deliveryId",
+          "type": "string",
+          "required": true
+        },
+        {
+          "name": "provider",
+          "type": "string",
+          "required": true
+        },
+        {
+          "name": "eventType",
+          "type": "string",
+          "required": true
+        },
+        {
+          "name": "action",
+          "type": "string",
+          "default": ""
+        },
+        {
+          "name": "repoFullName",
+          "type": "string",
+          "default": ""
+        },
+        {
+          "name": "installationId",
+          "type": "integer",
+          "default": 0
+        },
+        {
+          "name": "ref",
+          "type": "string",
+          "default": ""
+        },
+        {
+          "name": "headSha",
+          "type": "string",
+          "default": ""
+        },
+        {
+          "name": "prNumber",
+          "type": "integer",
+          "default": 0
+        },
+        {
+          "name": "issueNumber",
+          "type": "integer",
+          "default": 0
+        },
+        {
+          "name": "checkName",
+          "type": "string",
+          "default": ""
+        },
+        {
+          "name": "checkConclusion",
+          "type": "string",
+          "default": ""
+        },
+        {
+          "name": "sender",
+          "type": "string",
+          "default": ""
+        },
+        {
+          "name": "receivedAt",
+          "type": "timestamp",
+          "nullable": true
+        },
+        {
+          "name": "rawSummary",
+          "type": "text",
+          "default": ""
+        }
+      ],
+      "indexes": [
+        {
+          "fields": [
+            "provider",
+            "deliveryId"
+          ],
+          "unique": true
+        },
+        {
+          "fields": [
+            "repoFullName"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "forgeBindings",
+      "title": "Forge Repository Bindings",
+      "idStrategy": "ulid",
+      "timestamps": true,
+      "fields": [
+        {
+          "name": "repoFullName",
+          "type": "string",
+          "required": true,
+          "unique": true
+        },
+        {
+          "name": "workspaceRef",
+          "type": "belongsTo",
+          "target": "workspaces",
+          "foreignKey": "workspace",
+          "onDelete": "cascade",
+          "required": true
+        },
+        {
+          "name": "cellWorkspaceId",
+          "type": "string",
+          "default": ""
+        },
+        {
+          "name": "enabled",
+          "type": "boolean",
+          "default": false
+        },
+        {
+          "name": "autoCiFix",
+          "type": "boolean",
+          "default": false
+        },
+        {
+          "name": "autoPrReview",
+          "type": "boolean",
+          "default": false
+        },
+        {
+          "name": "autoIssueIntake",
+          "type": "boolean",
+          "default": false
+        }
+      ],
+      "indexes": [
+        {
+          "fields": [
+            "workspaceRef"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "deliveryRuns",
+      "title": "Delivery Line Runs",
+      "idStrategy": "ulid",
+      "timestamps": true,
+      "fields": [
+        {
+          "name": "forgeEventId",
+          "type": "string",
+          "default": ""
+        },
+        {
+          "name": "repoFullName",
+          "type": "string",
+          "required": true
+        },
+        {
+          "name": "workspaceRef",
+          "type": "belongsTo",
+          "target": "workspaces",
+          "foreignKey": "workspace",
+          "onDelete": "cascade",
+          "required": true
+        },
+        {
+          "name": "cellWorkspaceId",
+          "type": "string",
+          "default": ""
+        },
+        {
+          "name": "triggerKind",
+          "type": "string",
+          "required": true
+        },
+        {
+          "name": "ref",
+          "type": "string",
+          "default": ""
+        },
+        {
+          "name": "headSha",
+          "type": "string",
+          "default": ""
+        },
+        {
+          "name": "prNumber",
+          "type": "integer",
+          "default": 0
+        },
+        {
+          "name": "issueNumber",
+          "type": "integer",
+          "default": 0
+        },
+        {
+          "name": "stage",
+          "type": "string",
+          "required": true
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "required": true
+        },
+        {
+          "name": "factorySessionId",
+          "type": "string",
+          "default": ""
+        },
+        {
+          "name": "factoryRunId",
+          "type": "string",
+          "default": ""
+        },
+        {
+          "name": "verifyStatus",
+          "type": "string",
+          "default": ""
+        },
+        {
+          "name": "summary",
+          "type": "text",
+          "default": ""
+        },
+        {
+          "name": "error",
+          "type": "text",
+          "default": ""
+        },
+        {
+          "name": "approvedBy",
+          "type": "string",
+          "default": ""
+        },
+        {
+          "name": "approvedAt",
+          "type": "timestamp",
+          "nullable": true
+        }
+      ],
+      "indexes": [
+        {
+          "fields": [
+            "workspaceRef"
+          ]
+        },
+        {
+          "fields": [
+            "repoFullName"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "signals",
+      "title": "Agnostic Signal Envelopes",
+      "idStrategy": "ulid",
+      "timestamps": true,
+      "fields": [
+        {
+          "name": "deliveryId",
+          "type": "string",
+          "required": true
+        },
+        {
+          "name": "source",
+          "type": "string",
+          "required": true
+        },
+        {
+          "name": "adapter",
+          "type": "string",
+          "required": true
+        },
+        {
+          "name": "kind",
+          "type": "string",
+          "required": true
+        },
+        {
+          "name": "severity",
+          "type": "string",
+          "required": true
+        },
+        {
+          "name": "targetRepo",
+          "type": "string",
+          "default": ""
+        },
+        {
+          "name": "service",
+          "type": "string",
+          "default": ""
+        },
+        {
+          "name": "fingerprint",
+          "type": "string",
+          "required": true
+        },
+        {
+          "name": "summary",
+          "type": "text",
+          "required": true
+        },
+        {
+          "name": "attributesJson",
+          "type": "json",
+          "default": {}
+        },
+        {
+          "name": "linksJson",
+          "type": "json",
+          "default": []
+        },
+        {
+          "name": "occurredAt",
+          "type": "timestamp",
+          "nullable": true
+        },
+        {
+          "name": "receivedAt",
+          "type": "timestamp",
+          "nullable": true
+        }
+      ],
+      "indexes": [
+        {
+          "fields": [
+            "source",
+            "deliveryId"
+          ],
+          "unique": true
+        },
+        {
+          "fields": [
+            "source",
+            "fingerprint"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "contextProviders",
+      "title": "MCP Context Providers",
+      "idStrategy": "ulid",
+      "timestamps": true,
+      "fields": [
+        {
+          "name": "workspaceRef",
+          "type": "belongsTo",
+          "target": "workspaces",
+          "foreignKey": "workspace",
+          "onDelete": "cascade",
+          "required": true
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "required": true
+        },
+        {
+          "name": "url",
+          "type": "string",
+          "required": true
+        },
+        {
+          "name": "egressHostsJson",
+          "type": "json",
+          "default": []
+        },
+        {
+          "name": "allowedToolsJson",
+          "type": "json",
+          "default": []
+        },
+        {
+          "name": "readOnly",
+          "type": "boolean",
+          "default": true
+        },
+        {
+          "name": "authSecretRef",
+          "type": "string",
+          "default": ""
+        },
+        {
+          "name": "enabled",
+          "type": "boolean",
+          "default": true
+        }
+      ],
+      "indexes": [
+        {
+          "fields": [
+            "workspaceRef",
+            "name"
+          ],
+          "unique": true
+        }
+      ]
+    }
+  ]
+}

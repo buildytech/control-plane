@@ -12,9 +12,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/pocketbase/dbx"
-	"github.com/pocketbase/pocketbase/core"
-	"github.com/pocketbase/pocketbase/tools/types"
 
 	"github.com/buildytech/control-plane/internal/forge"
 	"github.com/buildytech/control-plane/internal/store"
@@ -120,19 +117,15 @@ func (s *Server) ingestForgeEvent(w http.ResponseWriter, ctx context.Context, ev
 }
 
 func (s *Server) saveForgeEvent(ev forge.DeliveryEvent) (eventID string, duplicate bool, err error) {
-	if existing, err := s.app.FindFirstRecordByFilter(
+	if existing, err := s.app.FindFirst(
 		store.ForgeEvents,
-		"provider = {:p} && delivery_id = {:d}",
-		dbx.Params{"p": ev.Provider, "d": ev.DeliveryID},
+		"provider = ? AND delivery_id = ?",
+		ev.Provider, ev.DeliveryID,
 	); err == nil {
-		return existing.Id, true, nil
+		return existing.ID, true, nil
 	}
 
-	col, err := s.app.FindCollectionByNameOrId(store.ForgeEvents)
-	if err != nil {
-		return "", false, err
-	}
-	rec := core.NewRecord(col)
+	rec := s.app.NewRecord(store.ForgeEvents)
 	rec.Set("delivery_id", ev.DeliveryID)
 	rec.Set("provider", ev.Provider)
 	rec.Set("event_type", ev.EventType)
@@ -150,22 +143,21 @@ func (s *Server) saveForgeEvent(ev forge.DeliveryEvent) (eventID string, duplica
 	if received.IsZero() {
 		received = time.Now().UTC()
 	}
-	dt, _ := types.ParseDateTime(received.UTC())
-	rec.Set("received_at", dt)
+	rec.Set("received_at", received.UTC())
 	rec.Set("raw_summary", ev.RawSummary)
 
 	if err := s.app.Save(rec); err != nil {
 		// Handle concurrent duplicate delivery racing past the initial lookup.
-		if existing, findErr := s.app.FindFirstRecordByFilter(
+		if existing, findErr := s.app.FindFirst(
 			store.ForgeEvents,
-			"provider = {:p} && delivery_id = {:d}",
-			dbx.Params{"p": ev.Provider, "d": ev.DeliveryID},
+			"provider = ? AND delivery_id = ?",
+			ev.Provider, ev.DeliveryID,
 		); findErr == nil {
-			return existing.Id, true, nil
+			return existing.ID, true, nil
 		}
 		return "", false, err
 	}
-	return rec.Id, false, nil
+	return rec.ID, false, nil
 }
 
 func (s *Server) forgeAPI(w http.ResponseWriter, r *http.Request) {
@@ -203,30 +195,21 @@ func (s *Server) handleListForgeEvents(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var clauses []string
-	params := dbx.Params{}
+	var args []any
 	if repo := strings.TrimSpace(q.Get("repo")); repo != "" {
-		clauses = append(clauses, "repo_full_name = {:repo}")
-		params["repo"] = repo
+		clauses = append(clauses, "repo_full_name = ?")
+		args = append(args, repo)
 	}
 	if provider := strings.TrimSpace(q.Get("provider")); provider != "" {
-		clauses = append(clauses, "provider = {:provider}")
-		params["provider"] = provider
+		clauses = append(clauses, "provider = ?")
+		args = append(args, provider)
 	}
 	if evType := strings.TrimSpace(q.Get("event_type")); evType != "" {
-		clauses = append(clauses, "event_type = {:event_type}")
-		params["event_type"] = evType
+		clauses = append(clauses, "event_type = ?")
+		args = append(args, evType)
 	}
-	filter := strings.Join(clauses, " && ")
-
-	var (
-		recs []*core.Record
-		err  error
-	)
-	if len(params) > 0 {
-		recs, err = s.app.FindRecordsByFilter(store.ForgeEvents, filter, "-created", limit, 0, params)
-	} else {
-		recs, err = s.app.FindRecordsByFilter(store.ForgeEvents, "", "-created", limit, 0)
-	}
+	filter := strings.Join(clauses, " AND ")
+	recs, err := s.app.FindMany(store.ForgeEvents, filter, "created_at DESC", limit, 0, args...)
 	if err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]any{"error": "failed to query forge events"})
 		return
@@ -248,7 +231,7 @@ func (s *Server) handleListForgeEvents(w http.ResponseWriter, r *http.Request) {
 			CheckName:       rec.GetString("check_name"),
 			CheckConclusion: rec.GetString("check_conclusion"),
 			Sender:          rec.GetString("sender"),
-			ReceivedAt:      rec.GetDateTime("received_at").Time().UTC(),
+			ReceivedAt:      rec.GetTime("received_at").UTC(),
 			RawSummary:      rec.GetString("raw_summary"),
 		})
 	}

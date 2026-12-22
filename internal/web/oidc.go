@@ -11,8 +11,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/pocketbase/dbx"
-	"github.com/pocketbase/pocketbase/core"
 
 	"github.com/buildytech/control-plane/internal/auth"
 	"github.com/buildytech/control-plane/internal/secretbox"
@@ -40,7 +38,7 @@ func (s *Server) oidcClient(ctx context.Context, i int) (auth.Client, error) {
 	}
 	is := s.ed.Auth.Issuers[i]
 	redirect := s.redirectURI()
-	if rec, err := s.app.FindFirstRecordByFilter(store.OIDCClients, "issuer = {:i} && redirect_uri = {:r}", dbx.Params{"i": is.Issuer, "r": redirect}); err == nil {
+	if rec, err := s.app.FindFirst(store.OIDCClients, "issuer = ? AND redirect_uri = ?", is.Issuer, redirect); err == nil {
 		sec, err := secretbox.Open(s.cfg.MasterKey, rec.GetString("client_secret"))
 		if err != nil {
 			return auth.Client{}, err
@@ -55,8 +53,7 @@ func (s *Server) oidcClient(ctx context.Context, i int) (auth.Client, error) {
 		if err != nil {
 			return auth.Client{}, err
 		}
-		col, _ := s.app.FindCollectionByNameOrId(store.OIDCClients)
-		rec := core.NewRecord(col)
+		rec := s.app.NewRecord(store.OIDCClients)
 		rec.Set("issuer", is.Issuer)
 		rec.Set("client_id", c.ClientID)
 		sealed, err := secretbox.Seal(s.cfg.MasterKey, c.ClientSecret)
@@ -154,7 +151,7 @@ func (s *Server) oidcCallback(ctx context.Context, w http.ResponseWriter, r *htt
 		s.flash(w, r, "Sign-in failed: "+err.Error())
 		return
 	}
-	if ir, err := s.app.FindFirstRecordByFilter(store.Identities, "issuer = {:i} && sub = {:s}", dbx.Params{"i": id.Issuer, "s": id.Sub}); err == nil {
+	if ir, err := s.app.FindFirst(store.Identities, "issuer = ? AND sub = ?", id.Issuer, id.Sub); err == nil {
 		s.sess.Set(w, ir.GetString("user"))
 		store.AuditLog(s.app, "", ir.GetString("user"), "auth.login", "oidc")
 		http.Redirect(w, r, "/_cp/", http.StatusSeeOther)
@@ -164,7 +161,7 @@ func (s *Server) oidcCallback(ctx context.Context, w http.ResponseWriter, r *htt
 		s.flash(w, r, "The provider did not share an email address.")
 		return
 	}
-	if _, err := s.app.FindAuthRecordByEmail(store.Users, id.Email); err == nil {
+	if _, err := s.app.FindUserByEmail(id.Email); err == nil {
 		s.flash(w, r, "This email has an account with another sign-in method.")
 		return
 	}
@@ -178,15 +175,14 @@ func (s *Server) oidcCallback(ctx context.Context, w http.ResponseWriter, r *htt
 		s.flash(w, r, "Sign-up failed: "+err.Error())
 		return
 	}
-	col, _ := s.app.FindCollectionByNameOrId(store.Identities)
-	ir := core.NewRecord(col)
-	ir.Set("user", u.Id)
+	ir := s.app.NewRecord(store.Identities)
+	ir.Set("user", u.ID)
 	ir.Set("issuer", id.Issuer)
 	ir.Set("sub", id.Sub)
 	if err := s.app.Save(ir); err != nil {
 		s.flash(w, r, err.Error())
 		return
 	}
-	s.sess.Set(w, u.Id)
+	s.sess.Set(w, u.ID)
 	http.Redirect(w, r, "/_cp/", http.StatusSeeOther)
 }

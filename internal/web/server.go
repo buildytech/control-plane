@@ -16,8 +16,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/pocketbase/dbx"
-	"github.com/pocketbase/pocketbase/core"
 
 	"github.com/buildytech/control-plane/internal/auth"
 	"github.com/buildytech/control-plane/internal/billing"
@@ -33,7 +31,7 @@ import (
 	"github.com/buildytech/control-plane/internal/telemetry"
 )
 
-// Config is everything the server needs besides the PocketBase app.
+// Config is everything the server needs besides the Entity store.
 type Config struct {
 	Edition    *edition.Edition
 	Secret     []byte // HMAC secret: sessions, gateway tokens, OIDC flow cookies
@@ -53,7 +51,7 @@ type Config struct {
 	DeliveryRuntime  string                                                        // optional agent runtime override for Delivery Line runs
 	DeliveryModel    string                                                        // optional model id override for Delivery Line runs
 	DeliveryGates    []string                                                      // optional verification gates override for Delivery Line runs
-	DeliveryExecutor  func(ctx context.Context, ws *core.Record) (delivery.Executor, error) // optional executor factory (defaults to waking the workspace cell)
+	DeliveryExecutor  func(ctx context.Context, ws *store.Record) (delivery.Executor, error) // optional executor factory (defaults to waking the workspace cell)
 	SignalRegistry    *signals.Registry // optional signal adapter registry (defaults to signals.DefaultRegistry())
 	SignalMinSeverity string            // optional minimum severity for signal remediation (defaults to CP_SIGNAL_MIN_SEVERITY or "high")
 	TelemetrySink     telemetry.Sink    // optional neutral lifecycle telemetry sink (defaults to telemetry.FromEnv)
@@ -62,7 +60,7 @@ type Config struct {
 // Server is the control plane.
 type Server struct {
 	cfg  Config
-	app  core.App
+	app  *store.Store
 	ed   *edition.Edition
 	sess *auth.Sessions
 	pay         billing.Gateway
@@ -82,7 +80,7 @@ type Server struct {
 }
 
 // New builds the server; it does not start cells.
-func New(app core.App, cfg Config) (*Server, error) {
+func New(app *store.Store, cfg Config) (*Server, error) {
 	dCtx, dCancel := context.WithCancel(context.Background())
 	s := &Server{
 		cfg:            cfg,
@@ -154,21 +152,6 @@ func cookieSafe(v string) string {
 	return b.String()
 }
 
-// Register mounts the routes on the PocketBase router.
-func (s *Server) Register(se *core.ServeEvent) {
-	h := http.HandlerFunc(s.ServeHTTP)
-	se.Router.Any("/{path...}", func(e *core.RequestEvent) error { h(e.Response, e.Request); return nil })
-	// The PocketBase admin UI and API are for operators on the machine itself, never through the public edge.
-	se.Router.BindFunc(func(e *core.RequestEvent) error {
-		p := e.Request.URL.Path
-		if forwarded(e.Request) && (strings.HasPrefix(p, "/_/") || p == "/_" || strings.HasPrefix(p, "/api/")) {
-			http.NotFound(e.Response, e.Request)
-			return nil
-		}
-		return e.Next()
-	})
-}
-
 // forwarded: the request came through a proxy (the edge, ngrok), so it is from the internet.
 func forwarded(r *http.Request) bool {
 	if r.Header.Get("X-Forwarded-For") != "" || r.Header.Get("Forwarded") != "" || r.Header.Get("X-Edge-Stand") != "" {
@@ -230,12 +213,12 @@ func sameOrigin(r *http.Request) bool {
 
 // ---- data helpers ----
 
-func (s *Server) user(r *http.Request) *core.Record {
+func (s *Server) user(r *http.Request) *store.Record {
 	id := s.sess.User(r)
 	if id == "" {
 		return nil
 	}
-	u, err := s.app.FindRecordById(store.Users, id)
+	u, err := s.app.FindByID(store.Users, id)
 	if err != nil {
 		return nil
 	}
@@ -243,8 +226,8 @@ func (s *Server) user(r *http.Request) *core.Record {
 }
 
 // workspace returns the user's workspace (the one they own, else the first they are a member of) and their role.
-func (s *Server) workspace(u *core.Record) (*core.Record, string) {
-	ms, err := s.app.FindRecordsByFilter(store.Members, "user = {:u}", "created", 10, 0, dbx.Params{"u": u.Id})
+func (s *Server) workspace(u *store.Record) (*store.Record, string) {
+	ms, err := s.app.FindMany(store.Members, "user = ?", "created_at ASC", 10, 0, u.ID)
 	if err != nil || len(ms) == 0 {
 		return nil, ""
 	}
@@ -255,22 +238,22 @@ func (s *Server) workspace(u *core.Record) (*core.Record, string) {
 			break
 		}
 	}
-	ws, err := s.app.FindRecordById(store.Workspaces, pick.GetString("workspace"))
+	ws, err := s.app.FindByID(store.Workspaces, pick.GetString("workspace"))
 	if err != nil {
 		return nil, ""
 	}
 	return ws, pick.GetString("role")
 }
 
-func (s *Server) limits(ws *core.Record) edition.Limits {
+func (s *Server) limits(ws *store.Record) edition.Limits {
 	if p, ok := s.ed.Plan(ws.GetString("plan")); ok {
 		return p.Limits
 	}
 	return edition.Limits{Cells: 1, Projects: 2, Members: 1, SleepAfterMinutes: 15}
 }
 
-func (s *Server) cellOf(wsID string) (*core.Record, error) {
-	return s.app.FindFirstRecordByFilter(store.Cells, "workspace = {:w}", dbx.Params{"w": wsID})
+func (s *Server) cellOf(wsID string) (*store.Record, error) {
+	return s.app.FindFirst(store.Cells, "workspace = ?", wsID)
 }
 
 // ---- metering (the gateway's view of the data) ----
@@ -282,7 +265,7 @@ func (m meter) Workspace(tok string) (string, bool) {
 	if !ok {
 		return "", false
 	}
-	if _, err := m.s.app.FindRecordById(store.Workspaces, id); err != nil {
+	if _, err := m.s.app.FindByID(store.Workspaces, id); err != nil {
 		return "", false
 	}
 	m.s.touch(id)
@@ -292,11 +275,7 @@ func (m meter) Workspace(tok string) (string, bool) {
 func (m meter) Balance(ws string) (int64, error) { return ledger.Balance(m.s.app, ws) }
 
 func (m meter) Record(ws string, u gateway.Usage) {
-	col, err := m.s.app.FindCollectionByNameOrId(store.Usage)
-	if err != nil {
-		return
-	}
-	r := core.NewRecord(col)
+	r := m.s.app.NewRecord(store.Usage)
 	r.Set("workspace", ws)
 	r.Set("provider", u.Provider)
 	r.Set("model", u.Model)
@@ -311,7 +290,7 @@ func (m meter) Record(ws string, u gateway.Usage) {
 		return
 	}
 	if u.Credits > 0 {
-		if err := ledger.Add(m.s.app, ws, ledger.KindUsage, -u.Credits, "usage:"+r.Id, u.Provider+"/"+u.Model); err != nil && !errors.Is(err, ledger.ErrDuplicate) {
+		if err := ledger.Add(m.s.app, ws, ledger.KindUsage, -u.Credits, "usage:"+r.ID, u.Provider+"/"+u.Model); err != nil && !errors.Is(err, ledger.ErrDuplicate) {
 			log.Printf("ledger usage: %v", err)
 		}
 	}
@@ -349,19 +328,19 @@ func (s *Server) Background(ctx context.Context) {
 }
 
 func (s *Server) reap() {
-	cs, err := s.app.FindRecordsByFilter(store.Cells, "status = 'running'", "", 500, 0)
+	cs, err := s.app.FindMany(store.Cells, "status = ?", "", 500, 0, "running")
 	if err != nil {
 		return
 	}
 	for _, c := range cs {
-		ws, err := s.app.FindRecordById(store.Workspaces, c.GetString("workspace"))
+		ws, err := s.app.FindByID(store.Workspaces, c.GetString("workspace"))
 		if err != nil {
 			continue
 		}
 		after := time.Duration(max(s.limits(ws).SleepAfterMinutes, 5)) * time.Minute
-		if time.Since(c.GetDateTime("last_active").Time()) > after {
+		if time.Since(c.GetTime("last_active")) > after {
 			if err := s.sleepCell(context.Background(), c); err == nil {
-				store.AuditLog(s.app, ws.Id, "system", "cell.sleep", fmt.Sprintf("idle > %s", after))
+				store.AuditLog(s.app, ws.ID, "system", "cell.sleep", fmt.Sprintf("idle > %s", after))
 			}
 		}
 	}

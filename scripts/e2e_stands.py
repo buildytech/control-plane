@@ -137,7 +137,7 @@ def run_ru():
     check("ru: sign-up refuses a bad invite", "not valid" in msg_of(r))
     pw = "e2e-pass-" + str(time.time_ns())
     r = post(s, "/_cp/signup", {"name": "E2E RU", "email": email, "password": pw, "invite": invite, "consent": "yes"})
-    check("ru: sign-up with invite (pocketbase)", "application" in r.text.lower(), f"HTTP {r.status_code}")
+    check("ru: sign-up with invite (local)", "application" in r.text.lower(), f"HTTP {r.status_code}")
     r = post(s, "/_cp/apply", {"about": "e2e test", "goal": "a landing page"})
     check("ru: questionnaire submitted", "review" in msg_of(r))
     r = post(s, "/_cp/projects", {"name": "x", "template": "svelte"})

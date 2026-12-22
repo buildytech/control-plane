@@ -1,6 +1,6 @@
 // control-plane: the SaaS control plane of VibeChat editions (ADR 0003 in buildytech/vibechat-desktop). One binary:
 //
-//	control-plane serve                 run the control plane (PocketBase inside); configuration from CP_* variables
+//	control-plane serve                 run the control plane (Entity v3 SQLite store inside); configuration from CP_* variables
 //	control-plane install --edition F   check an edition.json and lay out the files of an install (env, systemd unit)
 //	control-plane invite new [--approved] [note]  make an invite code (printed once; only its hash is stored);
 //	                                    --approved: the account skips manual review
@@ -40,9 +40,6 @@ import (
 	"strings"
 	"syscall"
 	"time"
-
-	"github.com/pocketbase/pocketbase"
-	"github.com/pocketbase/pocketbase/core"
 
 	"github.com/buildytech/control-plane/internal/cells"
 	"github.com/buildytech/control-plane/internal/deploy"
@@ -129,8 +126,8 @@ func secret(dir string) ([]byte, error) {
 	return b, os.WriteFile(f, b, 0o600)
 }
 
-func newApp(dir string) *pocketbase.PocketBase {
-	return pocketbase.NewWithConfig(pocketbase.Config{DefaultDataDir: filepath.Join(dir, "pb"), HideStartBanner: true})
+func openStore(dir string) (*store.Store, error) {
+	return store.Open(filepath.Join(dir, "control-plane.db"))
 }
 
 func serve() error {
@@ -155,7 +152,6 @@ func serve() error {
 	}
 	lic := license.Resolve(os.Getenv("CP_LICENSE"), ed.Branding.AppDomain, releasedAt())
 	if !lic.Base {
-		// The compatibility table decides whether the license fits the edition (tier, host); a mismatch is base mode.
 		if ps := edition.Check(ed, &edition.LicenseFacts{Tier: lic.Tier, Host: lic.Host}); len(ps) > 0 {
 			lic = license.BaseMode(ps.Err().Error())
 		}
@@ -180,68 +176,78 @@ func serve() error {
 	default:
 		return fmt.Errorf("CP_DRIVER: process or incus")
 	}
-	app := newApp(dir)
-	var srv *web.Server
-	app.OnServe().BindFunc(func(se *core.ServeEvent) error {
-		if err := store.Ensure(se.App); err != nil {
-			return err
-		}
-		if err := store.UpsertSuperuser(se.App, os.Getenv("CP_SUPERUSER_EMAIL"), os.Getenv("CP_SUPERUSER_PASSWORD")); err != nil {
-			return err
-		}
-		// No request log: the access log would keep IP addresses and paths of every user.
-		s := se.App.Settings()
-		s.Logs.MaxDays = 0
-		_ = se.App.Save(s)
-		srv, err = web.New(se.App, web.Config{Edition: ed, Secret: sec, Listen: listen, PublicURL: strings.TrimRight(public, "/"), DataDir: dir,
-			Driver: drv, PiNode: os.Getenv("CP_PI_NODE"), PiDir: os.Getenv("CP_PI_DIR"), SlugPrefix: env("CP_SLUG_PREFIX", ed.Contour), Getenv: os.Getenv, License: lic, MasterKey: mk})
-		if err != nil {
-			return err
-		}
-		if err := srv.SealSecrets(); err != nil {
-			return err
-		}
-		if drv.Name() == "process" {
-			srv.MarkAllSleeping()
-		}
-		srv.Register(se)
-		go srv.Background(context.Background())
-		log.Printf("control-plane %s: edition %s (%s), %s, public %s, driver %s", version, ed.Edition, ed.Profile, listen, public, drv.Name())
-		return se.Next()
+	st, err := openStore(dir)
+	if err != nil {
+		return err
+	}
+	defer st.Close()
+
+	if err := st.UpsertSuperuser(os.Getenv("CP_SUPERUSER_EMAIL"), os.Getenv("CP_SUPERUSER_PASSWORD")); err != nil {
+		return err
+	}
+	srv, err := web.New(st, web.Config{
+		Edition:    ed,
+		Secret:     sec,
+		Listen:     listen,
+		PublicURL:  strings.TrimRight(public, "/"),
+		DataDir:    dir,
+		Driver:     drv,
+		PiNode:     os.Getenv("CP_PI_NODE"),
+		PiDir:      os.Getenv("CP_PI_DIR"),
+		SlugPrefix: env("CP_SLUG_PREFIX", ed.Contour),
+		Getenv:     os.Getenv,
+		License:    lic,
+		MasterKey:  mk,
 	})
-	app.OnTerminate().BindFunc(func(e *core.TerminateEvent) error {
-		if srv != nil {
-			srv.ShutdownDelivery()
-		}
+	if err != nil {
+		return err
+	}
+	if err := srv.SealSecrets(); err != nil {
+		return err
+	}
+	if drv.Name() == "process" {
+		srv.MarkAllSleeping()
+	}
+
+	bgCtx, bgCancel := context.WithCancel(context.Background())
+	defer bgCancel()
+	go srv.Background(bgCtx)
+
+	httpSrv := &http.Server{
+		Addr:              listen,
+		Handler:           srv,
+		ReadHeaderTimeout: 30 * time.Second,
+	}
+
+	sigCh := make(chan os.Signal, 1)
+	signal.Notify(sigCh, syscall.SIGINT, syscall.SIGTERM)
+	go func() {
+		<-sigCh
+		bgCancel()
+		srv.ShutdownDelivery()
 		if p, ok := drv.(*cells.Process); ok {
 			p.StopAll()
 		}
-		return e.Next()
-	})
-	if p, ok := drv.(*cells.Process); ok { // cells are child processes: stop them with the control plane
-		go func() {
-			c := make(chan os.Signal, 1)
-			signal.Notify(c, syscall.SIGINT, syscall.SIGTERM)
-			<-c
-			if srv != nil {
-				srv.ShutdownDelivery()
-			}
-			p.StopAll()
-			os.Exit(0)
-		}()
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		_ = httpSrv.Shutdown(ctx)
+	}()
+
+	log.Printf("control-plane %s: edition %s (%s), %s, public %s, driver %s, entity %s",
+		version, ed.Edition, ed.Profile, listen, public, drv.Name(), st.Entity().Fingerprint)
+	if err := httpSrv.ListenAndServe(); !errors.Is(err, http.ErrServerClosed) {
+		return err
 	}
-	os.Args = []string{os.Args[0], "serve", "--http", listen}
-	return app.Start()
+	return nil
 }
 
 func admin(cmd string, args []string) error {
-	app := newApp(dataDir())
-	if err := app.Bootstrap(); err != nil {
+	st, err := openStore(dataDir())
+	if err != nil {
 		return err
 	}
-	if err := store.Ensure(app); err != nil {
-		return err
-	}
+	defer st.Close()
+
 	switch cmd {
 	case "invite":
 		if len(args) < 1 || args[0] != "new" {
@@ -254,16 +260,12 @@ func admin(cmd string, args []string) error {
 		b := make([]byte, 9)
 		_, _ = rand.Read(b)
 		code := fmt.Sprintf("%x-%x-%x", b[:3], b[3:6], b[6:])
-		col, err := app.FindCollectionByNameOrId(store.Invites)
-		if err != nil {
-			return err
-		}
-		r := core.NewRecord(col)
+		r := st.NewRecord(store.Invites)
 		r.Set("code_hash", web.HashInvite(code))
 		r.Set("note", strings.Join(args[1:], " "))
 		r.Set("used_by", "")
 		r.Set("approved", approved)
-		if err := app.Save(r); err != nil {
+		if err := st.Save(r); err != nil {
 			return err
 		}
 		fmt.Println(code)
@@ -271,7 +273,7 @@ func admin(cmd string, args []string) error {
 		if len(args) != 1 {
 			return errors.New("usage: control-plane admin login-link <email>")
 		}
-		path, err := web.NewLoginLink(app, args[0])
+		path, err := web.NewLoginLink(st, args[0])
 		if err != nil {
 			return err
 		}
@@ -286,7 +288,7 @@ func admin(cmd string, args []string) error {
 		if len(args) != 1 {
 			return errors.New("usage: control-plane approve <email>")
 		}
-		if err := web.Approve(app, args[0]); err != nil {
+		if err := web.Approve(st, args[0]); err != nil {
 			return err
 		}
 		fmt.Println("approved", args[0])
@@ -298,19 +300,19 @@ func admin(cmd string, args []string) error {
 		if err != nil || n <= 0 {
 			return errors.New("credits: a positive number")
 		}
-		u, err := app.FindAuthRecordByEmail(store.Users, args[0])
+		u, err := st.FindUserByEmail(args[0])
 		if err != nil {
 			return fmt.Errorf("no user %s", args[0])
 		}
-		ms, err := app.FindRecordsByFilter(store.Members, "user = {:u} && role = 'owner'", "", 1, 0, map[string]any{"u": u.Id})
+		ms, err := st.FindMany(store.Members, "user = ? AND role = 'owner'", "", 1, 0, u.ID)
 		if err != nil || len(ms) == 0 {
 			return errors.New("the user owns no workspace")
 		}
 		ws := ms[0].GetString("workspace")
-		if err := ledger.Add(app, ws, ledger.KindGrant, n, "grant:"+strconv.FormatInt(time.Now().UnixNano(), 36), "operator grant"); err != nil {
+		if err := ledger.Add(st, ws, ledger.KindGrant, n, "grant:"+strconv.FormatInt(time.Now().UnixNano(), 36), "operator grant"); err != nil {
 			return err
 		}
-		store.AuditLog(app, ws, "operator", "credits.grant", args[1])
+		store.AuditLog(st, ws, "operator", "credits.grant", args[1])
 		fmt.Println("granted", n, "credits to", args[0])
 	}
 	return nil

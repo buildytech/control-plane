@@ -35,7 +35,7 @@ if ! running private; then
     start private $B/vibechat-server serve --listen 127.0.0.1:8093 --preview-listen 127.0.0.1:8094 --allowed-host $D --browser-login )
 fi
 running edge || start edge $B/control-plane edge --listen 127.0.0.1:8080 \
-  --stand "ru=SaaS RU (pocketbase sign-up, YooKassa test, GigaChat-4)@127.0.0.1:8091/_cp/" \
+  --stand "ru=SaaS RU (local sign-up, YooKassa test, GigaChat-4)@127.0.0.1:8091/_cp/" \
   --stand "eu=SaaS EU (OIDC sign-in, Robokassa test, OpenRouter + xAI)@127.0.0.1:8092/_cp/" \
   --stand "private=Private browser (one user, host token sign-in, OpenRouter)@127.0.0.1:8093/" \
   --mount /__issuer=127.0.0.1:8099

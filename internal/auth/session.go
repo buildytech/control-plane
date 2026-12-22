@@ -1,4 +1,4 @@
-// Package auth holds the control plane's sign-in: an HMAC-signed session cookie, the pocketbase adapter (built-in
+// Package auth holds the control plane's sign-in: an HMAC-signed session cookie, the local Entity adapter (built-in
 // users with email and password) and the oidc adapter (any OpenID Connect issuer, client registered once by RFC 7591
 // dynamic client registration). Only sub, email and name are kept from an identity.
 package auth

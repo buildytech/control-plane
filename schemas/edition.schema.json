@@ -94,7 +94,7 @@
       "properties": {
         "kind": {
           "enum": [
-            "pocketbase",
+            "local",
             "oidc"
           ]
         },

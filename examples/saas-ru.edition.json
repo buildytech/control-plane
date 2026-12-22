@@ -37,7 +37,7 @@
     "templ"
   ],
   "auth": {
-    "kind": "pocketbase"
+    "kind": "local"
   },
   "access": {
     "signup": "invite",

@@ -11,8 +11,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/pocketbase/pocketbase"
-	"github.com/pocketbase/pocketbase/core"
 
 	"github.com/buildytech/control-plane/internal/contextreg"
 	"github.com/buildytech/control-plane/internal/delivery"
@@ -54,17 +52,11 @@ func TestAgnosticPlugins_EndToEnd(t *testing.T) {
 	sink := &recordingSink{}
 
 	dir := t.TempDir()
-	app := pocketbase.NewWithConfig(pocketbase.Config{
-		DefaultDataDir:  filepath.Join(dir, "pb"),
-		HideStartBanner: true,
-	})
-	if err := app.Bootstrap(); err != nil {
-		t.Fatalf("bootstrap: %v", err)
+	app, err := store.Open(filepath.Join(dir, "control-plane.db"))
+	if err != nil {
+		t.Fatalf("store.Open: %v", err)
 	}
-	t.Cleanup(func() { _ = app.ResetBootstrapState() })
-	if err := store.Ensure(app); err != nil {
-		t.Fatalf("store.Ensure: %v", err)
-	}
+	t.Cleanup(func() { _ = app.Close() })
 
 	ed := &edition.Edition{
 		Edition:  "test-saas",
@@ -83,7 +75,7 @@ func TestAgnosticPlugins_EndToEnd(t *testing.T) {
 		DataDir:       dir,
 		Getenv:        func(k string) string { return env[k] },
 		TelemetrySink: sink,
-		DeliveryExecutor: func(_ context.Context, _ *core.Record) (delivery.Executor, error) {
+		DeliveryExecutor: func(_ context.Context, _ *store.Record) (delivery.Executor, error) {
 			return exec, nil
 		},
 	})
@@ -92,19 +84,18 @@ func TestAgnosticPlugins_EndToEnd(t *testing.T) {
 	}
 	t.Cleanup(srv.ShutdownDelivery)
 
-	usersCol, _ := app.FindCollectionByNameOrId(store.Users)
-	u := core.NewRecord(usersCol)
+	u := app.NewRecord(store.Users)
 	u.SetEmail("ops@example.test")
-	u.SetPassword("StrongTestPass123!")
+	_ = u.SetPassword("StrongTestPass123!")
 	if err := app.Save(u); err != nil {
 		t.Fatalf("save user: %v", err)
 	}
 	ws := createUserWorkspace(t, app, u, "ops-ws")
-	cookie := authCookieFor(t, srv, u.Id)
+	cookie := authCookieFor(t, srv, u.ID)
 
 	// 1. Bind target repository buildytech/checkout to ops-ws.
 	{
-		body := []byte(`{"repoFullName":"buildytech/checkout","workspaceId":"` + ws.Id + `","enabled":true}`)
+		body := []byte(`{"repoFullName":"buildytech/checkout","workspaceId":"` + ws.ID + `","enabled":true}`)
 		req := httptest.NewRequest(http.MethodPost, "/_cp/api/delivery/bindings", bytes.NewReader(body))
 		req.AddCookie(cookie)
 		rec := httptest.NewRecorder()
@@ -128,7 +119,7 @@ func TestAgnosticPlugins_EndToEnd(t *testing.T) {
 		}
 
 		// Valid provider defaults to readOnly=true, enabled=true, derived egressHost.
-		okBody := []byte(`{"workspaceId":"` + ws.Id + `","name":"org-knowledge","url":"https://mcp.kb.example.com/v1/mcp","allowedTools":["search_docs","read_doc"],"authSecretRef":"KB_MCP_TOKEN"}`)
+		okBody := []byte(`{"workspaceId":"` + ws.ID + `","name":"org-knowledge","url":"https://mcp.kb.example.com/v1/mcp","allowedTools":["search_docs","read_doc"],"authSecretRef":"KB_MCP_TOKEN"}`)
 		req2 := httptest.NewRequest(http.MethodPost, "/_cp/api/context/providers", bytes.NewReader(okBody))
 		req2.AddCookie(cookie)
 		rec2 := httptest.NewRecorder()

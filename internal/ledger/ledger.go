@@ -6,9 +6,6 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/pocketbase/dbx"
-	"github.com/pocketbase/pocketbase/core"
-
 	"github.com/buildytech/control-plane/internal/store"
 )
 
@@ -25,35 +22,28 @@ const (
 var ErrDuplicate = errors.New("ledger: duplicate ref")
 
 // Balance is the sum of the workspace's entries.
-func Balance(app core.App, workspaceID string) (int64, error) {
-	var row struct {
-		Total float64 `db:"total"`
-	}
-	err := app.DB().Select("COALESCE(SUM(amount), 0) AS total").From(store.Ledger).
-		Where(dbx.HashExp{"workspace": workspaceID}).One(&row)
-	return int64(row.Total), err
+func Balance(st *store.Store, workspaceID string) (int64, error) {
+	var total int64
+	err := st.DB().QueryRow("SELECT COALESCE(SUM(amount), 0) FROM ledger WHERE workspace = ?", workspaceID).Scan(&total)
+	return total, err
 }
 
 // Add appends an entry; a known ref returns ErrDuplicate and changes nothing.
-func Add(app core.App, workspaceID, kind string, amount int64, ref, note string) error {
+func Add(st *store.Store, workspaceID, kind string, amount int64, ref, note string) error {
 	if ref == "" {
 		return fmt.Errorf("ledger: empty ref")
 	}
-	if _, err := app.FindFirstRecordByFilter(store.Ledger, "ref = {:ref}", dbx.Params{"ref": ref}); err == nil {
+	if _, err := st.FindFirst(store.Ledger, "ref = ?", ref); err == nil {
 		return ErrDuplicate
 	}
-	col, err := app.FindCollectionByNameOrId(store.Ledger)
-	if err != nil {
-		return err
-	}
-	r := core.NewRecord(col)
+	r := st.NewRecord(store.Ledger)
 	r.Set("workspace", workspaceID)
 	r.Set("kind", kind)
 	r.Set("amount", amount)
 	r.Set("ref", ref)
 	r.Set("note", note)
-	if err := app.Save(r); err != nil {
-		if _, ferr := app.FindFirstRecordByFilter(store.Ledger, "ref = {:ref}", dbx.Params{"ref": ref}); ferr == nil {
+	if err := st.Save(r); err != nil {
+		if _, ferr := st.FindFirst(store.Ledger, "ref = ?", ref); ferr == nil {
 			return ErrDuplicate
 		}
 		return err
@@ -62,6 +52,6 @@ func Add(app core.App, workspaceID, kind string, amount int64, ref, note string)
 }
 
 // History lists the newest entries.
-func History(app core.App, workspaceID string, limit int) ([]*core.Record, error) {
-	return app.FindRecordsByFilter(store.Ledger, "workspace = {:w}", "-created", limit, 0, dbx.Params{"w": workspaceID})
+func History(st *store.Store, workspaceID string, limit int) ([]*store.Record, error) {
+	return st.FindMany(store.Ledger, "workspace = ?", "created_at DESC", limit, 0, workspaceID)
 }

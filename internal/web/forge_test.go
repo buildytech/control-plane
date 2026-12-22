@@ -14,8 +14,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/pocketbase/pocketbase"
-	"github.com/pocketbase/pocketbase/core"
 
 	"github.com/buildytech/control-plane/internal/edition"
 	"github.com/buildytech/control-plane/internal/forge"
@@ -34,20 +32,14 @@ func signGH(secret string, body []byte) string {
 	return "sha256=" + hex.EncodeToString(mac.Sum(nil))
 }
 
-func newTestServer(t *testing.T, env map[string]string, apiBase string, onEvent forge.EventHandler) (*Server, *core.Record) {
+func newTestServer(t *testing.T, env map[string]string, apiBase string, onEvent forge.EventHandler) (*Server, *store.Record) {
 	t.Helper()
 	dir := t.TempDir()
-	app := pocketbase.NewWithConfig(pocketbase.Config{
-		DefaultDataDir:  filepath.Join(dir, "pb"),
-		HideStartBanner: true,
-	})
-	if err := app.Bootstrap(); err != nil {
-		t.Fatalf("bootstrap pocketbase: %v", err)
+	app, err := store.Open(filepath.Join(dir, "control-plane.db"))
+	if err != nil {
+		t.Fatalf("store.Open: %v", err)
 	}
-	t.Cleanup(func() { _ = app.ResetBootstrapState() })
-	if err := store.Ensure(app); err != nil {
-		t.Fatalf("store.Ensure: %v", err)
-	}
+	t.Cleanup(func() { _ = app.Close() })
 
 	ed := &edition.Edition{
 		Edition: "test-saas",
@@ -75,13 +67,9 @@ func newTestServer(t *testing.T, env map[string]string, apiBase string, onEvent 
 	}
 
 	// Create a signed-in user for authenticated /_cp/api/forge/* tests.
-	usersCol, err := app.FindCollectionByNameOrId(store.Users)
-	if err != nil {
-		t.Fatalf("find users collection: %v", err)
-	}
-	u := core.NewRecord(usersCol)
+	u := app.NewRecord(store.Users)
 	u.SetEmail("operator@example.test")
-	u.SetPassword("StrongTestPass123!")
+	_ = u.SetPassword("StrongTestPass123!")
 	if err := app.Save(u); err != nil {
 		t.Fatalf("save test user: %v", err)
 	}
@@ -128,7 +116,7 @@ func TestForgeWebhooksAndAPI_EndToEnd(t *testing.T) {
 	srv, user := newTestServer(t, env, ghAPI.URL, func(_ context.Context, _ forge.DeliveryEvent) {
 		dispatched.Add(1)
 	})
-	cookie := authCookieFor(t, srv, user.Id)
+	cookie := authCookieFor(t, srv, user.ID)
 
 	// 1. Invalid GitHub signature -> 401.
 	payload := []byte(`{"action":"opened","repository":{"full_name":"buildytech/control-plane"},"installation":{"id":321},"sender":{"login":"octocat"},"pull_request":{"number":42,"title":"Add forge","head":{"ref":"main","sha":"deadbeef"}}}`)

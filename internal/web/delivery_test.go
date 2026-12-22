@@ -10,8 +10,6 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/pocketbase/pocketbase"
-	"github.com/pocketbase/pocketbase/core"
 
 	"github.com/buildytech/control-plane/internal/cells"
 	"github.com/buildytech/control-plane/internal/delivery"
@@ -61,27 +59,19 @@ func (e *testDeliveryExec) StartVerification(_ context.Context, _, _, _ string, 
 	return delivery.VerifyResult{VerificationID: "ver_cell_1", Status: st, Summary: "verification " + st}, nil
 }
 
-func createUserWorkspace(t *testing.T, app core.App, u *core.Record, name string) *core.Record {
+func createUserWorkspace(t *testing.T, app *store.Store, u *store.Record, name string) *store.Record {
 	t.Helper()
-	wsCol, err := app.FindCollectionByNameOrId(store.Workspaces)
-	if err != nil {
-		t.Fatalf("find workspaces: %v", err)
-	}
-	ws := core.NewRecord(wsCol)
+	ws := app.NewRecord(store.Workspaces)
 	ws.Set("name", name)
 	ws.Set("plan", "starter")
-	ws.Set("owner", u.Id)
+	ws.Set("owner", u.ID)
 	ws.Set("status", "active")
 	if err := app.Save(ws); err != nil {
 		t.Fatalf("save workspace: %v", err)
 	}
-	mCol, err := app.FindCollectionByNameOrId(store.Members)
-	if err != nil {
-		t.Fatalf("find members: %v", err)
-	}
-	m := core.NewRecord(mCol)
-	m.Set("workspace", ws.Id)
-	m.Set("user", u.Id)
+	m := app.NewRecord(store.Members)
+	m.Set("workspace", ws.ID)
+	m.Set("user", u.ID)
 	m.Set("role", "owner")
 	if err := app.Save(m); err != nil {
 		t.Fatalf("save member: %v", err)
@@ -92,17 +82,11 @@ func createUserWorkspace(t *testing.T, app core.App, u *core.Record, name string
 func TestDeliveryLine_WebhookToApprovalAndCancel(t *testing.T) {
 	exec := &testDeliveryExec{}
 	dir := t.TempDir()
-	app := pocketbase.NewWithConfig(pocketbase.Config{
-		DefaultDataDir:  filepath.Join(dir, "pb"),
-		HideStartBanner: true,
-	})
-	if err := app.Bootstrap(); err != nil {
-		t.Fatalf("bootstrap: %v", err)
+	app, err := store.Open(filepath.Join(dir, "control-plane.db"))
+	if err != nil {
+		t.Fatalf("store.Open: %v", err)
 	}
-	t.Cleanup(func() { _ = app.ResetBootstrapState() })
-	if err := store.Ensure(app); err != nil {
-		t.Fatalf("store.Ensure: %v", err)
-	}
+	t.Cleanup(func() { _ = app.Close() })
 
 	ed := &edition.Edition{
 		Edition:  "test-saas",
@@ -118,7 +102,7 @@ func TestDeliveryLine_WebhookToApprovalAndCancel(t *testing.T) {
 		PublicURL: "https://cp.example.test",
 		DataDir:   dir,
 		Getenv:    func(k string) string { return env[k] },
-		DeliveryExecutor: func(_ context.Context, _ *core.Record) (delivery.Executor, error) {
+		DeliveryExecutor: func(_ context.Context, _ *store.Record) (delivery.Executor, error) {
 			return exec, nil
 		},
 	})
@@ -127,15 +111,14 @@ func TestDeliveryLine_WebhookToApprovalAndCancel(t *testing.T) {
 	}
 	t.Cleanup(srv.ShutdownDelivery)
 
-	usersCol, _ := app.FindCollectionByNameOrId(store.Users)
-	u := core.NewRecord(usersCol)
+	u := app.NewRecord(store.Users)
 	u.SetEmail("lead@example.test")
-	u.SetPassword("StrongTestPass123!")
+	_ = u.SetPassword("StrongTestPass123!")
 	if err := app.Save(u); err != nil {
 		t.Fatalf("save user: %v", err)
 	}
 	ws := createUserWorkspace(t, app, u, "primary-ws")
-	cookie := authCookieFor(t, srv, u.Id)
+	cookie := authCookieFor(t, srv, u.ID)
 
 	// 1. Unauthenticated access to /_cp/api/delivery/bindings must fail with 401.
 	{
@@ -149,7 +132,7 @@ func TestDeliveryLine_WebhookToApprovalAndCancel(t *testing.T) {
 
 	// 2. Bind repository buildytech/factory to the user's workspace.
 	{
-		payload := []byte(`{"repoFullName":"buildytech/factory","workspaceId":"` + ws.Id + `","enabled":true,"autoCiFix":true,"autoPrReview":true}`)
+		payload := []byte(`{"repoFullName":"buildytech/factory","workspaceId":"` + ws.ID + `","enabled":true,"autoCiFix":true,"autoPrReview":true}`)
 		req := httptest.NewRequest(http.MethodPost, "/_cp/api/delivery/bindings", bytes.NewReader(payload))
 		req.AddCookie(cookie)
 		rec := httptest.NewRecorder()
@@ -286,17 +269,11 @@ func TestDeliveryLine_LiveFactoryServerSmoke(t *testing.T) {
 		t.Skip("FACTORY_SERVER_BIN not set; skipping live factory-server smoke test")
 	}
 	dir := t.TempDir()
-	app := pocketbase.NewWithConfig(pocketbase.Config{
-		DefaultDataDir:  filepath.Join(dir, "pb"),
-		HideStartBanner: true,
-	})
-	if err := app.Bootstrap(); err != nil {
-		t.Fatalf("bootstrap: %v", err)
+	app, err := store.Open(filepath.Join(dir, "control-plane.db"))
+	if err != nil {
+		t.Fatalf("store.Open: %v", err)
 	}
-	t.Cleanup(func() { _ = app.ResetBootstrapState() })
-	if err := store.Ensure(app); err != nil {
-		t.Fatalf("store.Ensure: %v", err)
-	}
+	t.Cleanup(func() { _ = app.Close() })
 
 	drv := &cells.Process{Root: filepath.Join(dir, "cells"), Server: bin}
 	t.Cleanup(drv.StopAll)
@@ -331,19 +308,18 @@ func TestDeliveryLine_LiveFactoryServerSmoke(t *testing.T) {
 	}
 	t.Cleanup(srv.ShutdownDelivery)
 
-	usersCol, _ := app.FindCollectionByNameOrId(store.Users)
-	u := core.NewRecord(usersCol)
+	u := app.NewRecord(store.Users)
 	u.SetEmail("smoke@example.test")
-	u.SetPassword("StrongTestPass123!")
+	_ = u.SetPassword("StrongTestPass123!")
 	if err := app.Save(u); err != nil {
 		t.Fatalf("save user: %v", err)
 	}
 	ws := createUserWorkspace(t, app, u, "smoke-ws")
-	cookie := authCookieFor(t, srv, u.Id)
+	cookie := authCookieFor(t, srv, u.ID)
 
 	// Bind repository via API.
 	{
-		payload := []byte(`{"repoFullName":"buildytech/factory","workspaceId":"` + ws.Id + `","enabled":true,"autoCiFix":true}`)
+		payload := []byte(`{"repoFullName":"buildytech/factory","workspaceId":"` + ws.ID + `","enabled":true,"autoCiFix":true}`)
 		req := httptest.NewRequest(http.MethodPost, "/_cp/api/delivery/bindings", bytes.NewReader(payload))
 		req.AddCookie(cookie)
 		rec := httptest.NewRecorder()

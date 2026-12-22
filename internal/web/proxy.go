@@ -26,7 +26,7 @@ func (s *Server) proxy(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, "/_cp/", http.StatusSeeOther)
 		return
 	}
-	c, err := s.cellOf(ws.Id)
+	c, err := s.cellOf(ws.ID)
 	if err != nil || c.GetString("status") != "running" {
 		if nav {
 			http.Redirect(w, r, "/_cp/?asleep=1", http.StatusSeeOther)
@@ -35,7 +35,7 @@ func (s *Server) proxy(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, `{"error":"the workspace is asleep: open it from /_cp/"}`, http.StatusServiceUnavailable)
 		return
 	}
-	s.touch(ws.Id)
+	s.touch(ws.ID)
 	target := "127.0.0.1:" + strconv.Itoa(c.GetInt("api_port"))
 	rp := &httputil.ReverseProxy{
 		Rewrite: func(pr *httputil.ProxyRequest) {

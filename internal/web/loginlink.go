@@ -9,8 +9,6 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/pocketbase/dbx"
-	"github.com/pocketbase/pocketbase/core"
 
 	"github.com/buildytech/control-plane/internal/auth"
 	"github.com/buildytech/control-plane/internal/secretbox"
@@ -27,25 +25,21 @@ func hashToken(t string) string {
 
 // NewLoginLink makes a one-time emergency sign-in link for email (control-plane admin login-link, ADR 0004 section 4):
 // for an owner locked out by a broken login provider. Only its hash is stored; it is written to the audit log.
-func NewLoginLink(app core.App, email string) (string, error) {
-	u, err := app.FindAuthRecordByEmail(store.Users, email)
+func NewLoginLink(app *store.Store, email string) (string, error) {
+	u, err := app.FindUserByEmail(email)
 	if err != nil {
 		return "", fmt.Errorf("no user %s", email)
 	}
 	tok := auth.RandomString(32)
-	col, err := app.FindCollectionByNameOrId(store.LoginLinks)
-	if err != nil {
-		return "", err
-	}
-	r := core.NewRecord(col)
-	r.Set("user", u.Id)
+	r := app.NewRecord(store.LoginLinks)
+	r.Set("user", u.ID)
 	r.Set("token_hash", hashToken(tok))
 	r.Set("expires", time.Now().Add(LoginLinkTTL).Unix())
 	r.Set("used", false)
 	if err := app.Save(r); err != nil {
 		return "", err
 	}
-	store.AuditLog(app, "", "operator", "auth.login-link.issued", u.Id)
+	store.AuditLog(app, "", "operator", "auth.login-link.issued", u.ID)
 	return "/_cp/login-link?t=" + tok, nil
 }
 
@@ -82,8 +76,8 @@ func (s *Server) useLoginLink(tok string) (string, error) {
 		return "", bad
 	}
 	var uid string
-	err := s.app.RunInTransaction(func(tx core.App) error {
-		rec, err := tx.FindFirstRecordByFilter(store.LoginLinks, "token_hash = {:h} && used = false", dbx.Params{"h": hashToken(tok)})
+	err := s.app.RunInTransaction(func(tx *store.Store) error {
+		rec, err := tx.FindFirst(store.LoginLinks, "token_hash = ? AND used = 0", hashToken(tok))
 		if err != nil || int64(rec.GetFloat("expires")) < time.Now().Unix() {
 			return bad
 		}
@@ -99,7 +93,7 @@ func (s *Server) useLoginLink(tok string) (string, error) {
 
 // SealSecrets encrypts client secrets stored in plain text by earlier versions (once, at start).
 func (s *Server) SealSecrets() error {
-	rs, err := s.app.FindAllRecords(store.OIDCClients)
+	rs, err := s.app.FindMany(store.OIDCClients, "", "", 0, 0)
 	if err != nil {
 		return err
 	}

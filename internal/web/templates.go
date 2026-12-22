@@ -32,7 +32,7 @@ var tpl = template.Must(template.New("").Funcs(funcs).Parse(`
 {{define "signin"}}{{template "head" .}}
 <section class="hero"><h1>Build sites with an AI agent, in your browser.</h1><p class="muted">Each workspace runs in its own isolated cell. Invite-only pilot.</p></section>
 <div class="grid2">
-{{if .Pocketbase}}
+{{if .LocalAuth}}
 <form class="card" method="post" action="/_cp/login"><h2>Sign in</h2>
 <label>Email<input name="email" type="email" required autocomplete="email"></label>
 <label>Password<input name="password" type="password" required autocomplete="current-password"></label>
@@ -92,11 +92,11 @@ var tpl = template.Must(template.New("").Funcs(funcs).Parse(`
 </section>{{end}}
 
 <div class="grid2">
-<section class="card"><h3>Ledger</h3><table>{{range $d.Ledger}}<tr><td>{{date (.GetDateTime "created")}}</td><td>{{.GetString "kind"}}</td><td class="num">{{.GetInt "amount"}}</td><td class="muted small">{{.GetString "note"}}</td></tr>{{else}}<tr><td class="muted">Empty.</td></tr>{{end}}</table></section>
+<section class="card"><h3>Ledger</h3><table>{{range $d.Ledger}}<tr><td>{{date (.GetTime "created_at")}}</td><td>{{.GetString "kind"}}</td><td class="num">{{.GetInt "amount"}}</td><td class="muted small">{{.GetString "note"}}</td></tr>{{else}}<tr><td class="muted">Empty.</td></tr>{{end}}</table></section>
 <section class="card"><h3>Recent model calls</h3><table>{{range $d.Usage}}<tr><td>{{.GetString "provider"}}/{{.GetString "model"}}</td><td class="num">{{.GetInt "prompt_tokens"}}+{{.GetInt "completion_tokens"}}</td><td class="num">{{.GetInt "credits"}} cr</td><td class="muted small">HTTP {{.GetInt "status"}}, {{.GetInt "ms"}} ms</td></tr>{{else}}<tr><td class="muted">None yet.</td></tr>{{end}}</table></section>
 <section class="card"><h3>Members</h3><table>{{range $d.Members}}<tr><td>{{.Email}}</td><td>{{.Role}}</td></tr>{{end}}</table>
 {{if eq $d.Role "owner"}}<form class="row" method="post" action="/_cp/members"><input name="email" type="email" placeholder="member@example.com" required><button class="btn ghost">Add</button></form>{{end}}</section>
-<section class="card"><h3>Activity</h3><table>{{range $d.Audit}}<tr><td>{{date (.GetDateTime "created")}}</td><td>{{.GetString "action"}}</td><td class="muted small">{{.GetString "detail"}}</td></tr>{{end}}</table></section>
+<section class="card"><h3>Activity</h3><table>{{range $d.Audit}}<tr><td>{{date (.GetTime "created_at")}}</td><td>{{.GetString "action"}}</td><td class="muted small">{{.GetString "detail"}}</td></tr>{{end}}</table></section>
 </div>
 {{end}}
 <section class="card"><h3>Your data</h3><div class="row"><a class="btn ghost" href="/_cp/account/export">Export my data (JSON)</a>

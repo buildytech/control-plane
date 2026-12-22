@@ -11,8 +11,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/pocketbase/dbx"
-	"github.com/pocketbase/pocketbase/core"
 
 	"github.com/buildytech/control-plane/internal/delivery"
 	"github.com/buildytech/control-plane/internal/forge"
@@ -92,10 +90,10 @@ func (s *Server) handleForgeEventForDelivery(ev forge.DeliveryEvent, forgeEventI
 	if repo == "" {
 		return
 	}
-	binding, err := s.app.FindFirstRecordByFilter(
+	binding, err := s.app.FindFirst(
 		store.ForgeBindings,
-		"repo_full_name = {:repo} && enabled = true",
-		dbx.Params{"repo": repo},
+		"repo_full_name = ? AND enabled = 1",
+		repo,
 	)
 	if err != nil || binding == nil {
 		return
@@ -115,19 +113,14 @@ func (s *Server) handleForgeEventForDelivery(ev forge.DeliveryEvent, forgeEventI
 }
 
 func (s *Server) startDeliveryRun(
-	binding *core.Record,
+	binding *store.Record,
 	eventRef, repo, ref, headSHA string,
 	prNum, issueNum int,
 	actor string,
 	dec delivery.Decision,
 ) bool {
 	wsID := binding.GetString("workspace")
-	col, err := s.app.FindCollectionByNameOrId(store.DeliveryRuns)
-	if err != nil {
-		log.Printf("delivery: find collection: %v", err)
-		return false
-	}
-	runRec := core.NewRecord(col)
+	runRec := s.app.NewRecord(store.DeliveryRuns)
 	runRec.Set("forge_event_id", eventRef)
 	runRec.Set("repo_full_name", repo)
 	runRec.Set("workspace", wsID)
@@ -144,10 +137,10 @@ func (s *Server) startDeliveryRun(
 		log.Printf("delivery: save intake run: %v", err)
 		return false
 	}
-	store.AuditLog(s.app, wsID, actor, "delivery.intake", fmt.Sprintf("run=%s repo=%s trigger=%s", runRec.Id, repo, dec.Kind))
+	store.AuditLog(s.app, wsID, actor, "delivery.intake", fmt.Sprintf("run=%s repo=%s trigger=%s", runRec.ID, repo, dec.Kind))
 
-	runID := runRec.Id
-	bindingID := binding.Id
+	runID := runRec.ID
+	bindingID := binding.ID
 	cellWSID := binding.GetString("cell_workspace_id")
 
 	s.emitTelemetry(telemetry.Event{
@@ -182,7 +175,7 @@ func (s *Server) executeDeliveryRun(runID, bindingID, wsID, cellWSID, repo, head
 		s.mu.Unlock()
 	}()
 
-	ws, err := s.app.FindRecordById(store.Workspaces, wsID)
+	ws, err := s.app.FindByID(store.Workspaces, wsID)
 	if err != nil {
 		s.persistDeliveryFailure(runID, wsID, repo, startedAt, fmt.Errorf("workspace not found: %w", err))
 		return
@@ -280,7 +273,7 @@ func (s *Server) executeDeliveryRun(runID, bindingID, wsID, cellWSID, repo, head
 	}
 }
 
-func (s *Server) deliveryExecutorFor(ctx context.Context, ws *core.Record) (delivery.Executor, error) {
+func (s *Server) deliveryExecutorFor(ctx context.Context, ws *store.Record) (delivery.Executor, error) {
 	if s.cfg.DeliveryExecutor != nil {
 		return s.cfg.DeliveryExecutor(ctx, ws)
 	}
@@ -314,7 +307,7 @@ func sanitizeWorkspaceName(repo string) string {
 }
 
 func (s *Server) persistDeliveryState(runID, bindingID string, st delivery.RunState) {
-	rec, err := s.app.FindRecordById(store.DeliveryRuns, runID)
+	rec, err := s.app.FindByID(store.DeliveryRuns, runID)
 	if err != nil {
 		return
 	}
@@ -325,7 +318,7 @@ func (s *Server) persistDeliveryState(runID, bindingID string, st delivery.RunSt
 	if st.CellWorkspaceID != "" {
 		rec.Set("cell_workspace_id", st.CellWorkspaceID)
 		if bindingID != "" {
-			if b, err := s.app.FindRecordById(store.ForgeBindings, bindingID); err == nil && b.GetString("cell_workspace_id") == "" {
+			if b, err := s.app.FindByID(store.ForgeBindings, bindingID); err == nil && b.GetString("cell_workspace_id") == "" {
 				b.Set("cell_workspace_id", st.CellWorkspaceID)
 				_ = s.app.Save(b)
 			}
@@ -380,8 +373,8 @@ func (s *Server) persistDeliveryFailure(runID, wsID, repo string, startedAt time
 	})
 }
 
-func (s *Server) userWorkspaceIDs(u *core.Record) []string {
-	ms, err := s.app.FindRecordsByFilter(store.Members, "user = {:u}", "created", 100, 0, dbx.Params{"u": u.Id})
+func (s *Server) userWorkspaceIDs(u *store.Record) []string {
+	ms, err := s.app.FindMany(store.Members, "user = ?", "created_at ASC", 100, 0, u.ID)
 	if err != nil {
 		return nil
 	}
@@ -401,14 +394,14 @@ func (s *Server) userWorkspaceIDs(u *core.Record) []string {
 	return out
 }
 
-func (s *Server) userHasWorkspace(u *core.Record, wsID string) bool {
+func (s *Server) userHasWorkspace(u *store.Record, wsID string) bool {
 	if u == nil || wsID == "" {
 		return false
 	}
-	_, err := s.app.FindFirstRecordByFilter(
+	_, err := s.app.FindFirst(
 		store.Members,
-		"user = {:u} && workspace = {:w}",
-		dbx.Params{"u": u.Id, "w": wsID},
+		"user = ? AND workspace = ?",
+		u.ID, wsID,
 	)
 	return err == nil
 }
@@ -457,20 +450,19 @@ func (s *Server) deliveryAPI(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-func (s *Server) handleListDeliveryBindings(w http.ResponseWriter, _ *http.Request, u *core.Record) {
+func (s *Server) handleListDeliveryBindings(w http.ResponseWriter, _ *http.Request, u *store.Record) {
 	wsIDs := s.userWorkspaceIDs(u)
 	if len(wsIDs) == 0 {
 		writeJSON(w, http.StatusOK, map[string]any{"bindings": []DeliveryBindingDTO{}})
 		return
 	}
 	clauses := make([]string, 0, len(wsIDs))
-	params := dbx.Params{}
-	for i, id := range wsIDs {
-		k := fmt.Sprintf("w%d", i)
-		clauses = append(clauses, "workspace = {:"+k+"}")
-		params[k] = id
+	args := make([]any, 0, len(wsIDs))
+	for _, id := range wsIDs {
+		clauses = append(clauses, "workspace = ?")
+		args = append(args, id)
 	}
-	recs, err := s.app.FindRecordsByFilter(store.ForgeBindings, strings.Join(clauses, " || "), "-created", 200, 0, params)
+	recs, err := s.app.FindMany(store.ForgeBindings, strings.Join(clauses, " OR "), "created_at DESC", 200, 0, args...)
 	if err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]any{"error": "failed to list bindings"})
 		return
@@ -482,7 +474,7 @@ func (s *Server) handleListDeliveryBindings(w http.ResponseWriter, _ *http.Reque
 	writeJSON(w, http.StatusOK, map[string]any{"bindings": out})
 }
 
-func (s *Server) handleUpsertDeliveryBinding(w http.ResponseWriter, r *http.Request, u *core.Record) {
+func (s *Server) handleUpsertDeliveryBinding(w http.ResponseWriter, r *http.Request, u *store.Record) {
 	var body struct {
 		RepoFullName    string `json:"repoFullName"`
 		WorkspaceID     string `json:"workspaceId"`
@@ -509,21 +501,16 @@ func (s *Server) handleUpsertDeliveryBinding(w http.ResponseWriter, r *http.Requ
 			writeJSON(w, http.StatusBadRequest, map[string]any{"error": "no workspace available for user"})
 			return
 		}
-		wsID = ws.Id
+		wsID = ws.ID
 	} else if !s.userHasWorkspace(u, wsID) {
 		writeJSON(w, http.StatusForbidden, map[string]any{"error": "forbidden workspace"})
 		return
 	}
 
-	rec, err := s.app.FindFirstRecordByFilter(store.ForgeBindings, "repo_full_name = {:repo}", dbx.Params{"repo": repo})
+	rec, err := s.app.FindFirst(store.ForgeBindings, "repo_full_name = ?", repo)
 	created := false
 	if err != nil {
-		col, cerr := s.app.FindCollectionByNameOrId(store.ForgeBindings)
-		if cerr != nil {
-			writeJSON(w, http.StatusInternalServerError, map[string]any{"error": "bindings collection unavailable"})
-			return
-		}
-		rec = core.NewRecord(col)
+		rec = s.app.NewRecord(store.ForgeBindings)
 		rec.Set("repo_full_name", repo)
 		rec.Set("workspace", wsID)
 		rec.Set("enabled", true)
@@ -566,7 +553,7 @@ func (s *Server) handleUpsertDeliveryBinding(w http.ResponseWriter, r *http.Requ
 	writeJSON(w, code, map[string]any{"binding": bindingToDTO(rec)})
 }
 
-func (s *Server) handleListDeliveryRuns(w http.ResponseWriter, r *http.Request, u *core.Record) {
+func (s *Server) handleListDeliveryRuns(w http.ResponseWriter, r *http.Request, u *store.Record) {
 	q := r.URL.Query()
 	limit := 50
 	if raw := strings.TrimSpace(q.Get("limit")); raw != "" {
@@ -587,24 +574,36 @@ func (s *Server) handleListDeliveryRuns(w http.ResponseWriter, r *http.Request, 
 		return
 	}
 
-	wsClauses := make([]string, 0, len(wsIDs))
-	params := dbx.Params{}
-	for i, id := range wsIDs {
-		k := fmt.Sprintf("w%d", i)
-		wsClauses = append(wsClauses, "workspace = {:"+k+"}")
-		params[k] = id
+	var clauses []string
+	var args []any
+	if ws := strings.TrimSpace(q.Get("workspace")); ws != "" {
+		if !s.userHasWorkspace(u, ws) {
+			writeJSON(w, http.StatusForbidden, map[string]any{"error": "workspace access denied"})
+			return
+		}
+		clauses = append(clauses, "workspace = ?")
+		args = append(args, ws)
+	} else {
+		wsClauses := make([]string, 0, len(wsIDs))
+		for _, id := range wsIDs {
+			wsClauses = append(wsClauses, "workspace = ?")
+			args = append(args, id)
+		}
+		clauses = append(clauses, "("+strings.Join(wsClauses, " OR ")+")")
 	}
-	clauses := []string{"(" + strings.Join(wsClauses, " || ") + ")"}
 	if repo := strings.TrimSpace(q.Get("repo")); repo != "" {
-		clauses = append(clauses, "repo_full_name = {:repo}")
-		params["repo"] = repo
+		clauses = append(clauses, "repo_full_name = ?")
+		args = append(args, repo)
 	}
 	if stage := strings.TrimSpace(q.Get("stage")); stage != "" {
-		clauses = append(clauses, "stage = {:stage}")
-		params["stage"] = stage
+		clauses = append(clauses, "stage = ?")
+		args = append(args, stage)
 	}
-
-	recs, err := s.app.FindRecordsByFilter(store.DeliveryRuns, strings.Join(clauses, " && "), "-created", limit, 0, params)
+	if status := strings.TrimSpace(q.Get("status")); status != "" {
+		clauses = append(clauses, "status = ?")
+		args = append(args, status)
+	}
+	recs, err := s.app.FindMany(store.DeliveryRuns, strings.Join(clauses, " AND "), "created_at DESC", limit, 0, args...)
 	if err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]any{"error": "failed to query delivery runs"})
 		return
@@ -616,8 +615,8 @@ func (s *Server) handleListDeliveryRuns(w http.ResponseWriter, r *http.Request, 
 	writeJSON(w, http.StatusOK, map[string]any{"runs": runs})
 }
 
-func (s *Server) handleApproveDeliveryRun(w http.ResponseWriter, _ *http.Request, u *core.Record, runID string) {
-	rec, err := s.app.FindRecordById(store.DeliveryRuns, runID)
+func (s *Server) handleApproveDeliveryRun(w http.ResponseWriter, _ *http.Request, u *store.Record, runID string) {
+	rec, err := s.app.FindByID(store.DeliveryRuns, runID)
 	if err != nil {
 		writeJSON(w, http.StatusNotFound, map[string]any{"error": "delivery run not found"})
 		return
@@ -634,7 +633,7 @@ func (s *Server) handleApproveDeliveryRun(w http.ResponseWriter, _ *http.Request
 	}
 	approver := strings.TrimSpace(u.Email())
 	if approver == "" {
-		approver = u.Id
+		approver = u.ID
 	}
 	rec.Set("stage", delivery.StageApproved)
 	rec.Set("status", delivery.StatusApproved)
@@ -644,11 +643,11 @@ func (s *Server) handleApproveDeliveryRun(w http.ResponseWriter, _ *http.Request
 		writeJSON(w, http.StatusInternalServerError, map[string]any{"error": "failed to save approval"})
 		return
 	}
-	store.AuditLog(s.app, wsID, approver, "delivery.approve", fmt.Sprintf("run=%s repo=%s", rec.Id, rec.GetString("repo_full_name")))
+	store.AuditLog(s.app, wsID, approver, "delivery.approve", fmt.Sprintf("run=%s repo=%s", rec.ID, rec.GetString("repo_full_name")))
 	s.emitTelemetry(telemetry.Event{
 		Name:          telemetry.EventDeliveryApproved,
 		WorkspaceID:   wsID,
-		DeliveryRunID: rec.Id,
+		DeliveryRunID: rec.ID,
 		Repo:          rec.GetString("repo_full_name"),
 		Stage:         delivery.StageApproved,
 		Status:        delivery.StatusApproved,
@@ -657,8 +656,8 @@ func (s *Server) handleApproveDeliveryRun(w http.ResponseWriter, _ *http.Request
 	writeJSON(w, http.StatusOK, map[string]any{"run": runToDTO(rec)})
 }
 
-func (s *Server) handleCancelDeliveryRun(w http.ResponseWriter, _ *http.Request, u *core.Record, runID string) {
-	rec, err := s.app.FindRecordById(store.DeliveryRuns, runID)
+func (s *Server) handleCancelDeliveryRun(w http.ResponseWriter, _ *http.Request, u *store.Record, runID string) {
+	rec, err := s.app.FindByID(store.DeliveryRuns, runID)
 	if err != nil {
 		writeJSON(w, http.StatusNotFound, map[string]any{"error": "delivery run not found"})
 		return
@@ -683,7 +682,7 @@ func (s *Server) handleCancelDeliveryRun(w http.ResponseWriter, _ *http.Request,
 
 	actor := strings.TrimSpace(u.Email())
 	if actor == "" {
-		actor = u.Id
+		actor = u.ID
 	}
 	rec.Set("stage", delivery.StageCanceled)
 	rec.Set("status", delivery.StatusCanceled)
@@ -691,11 +690,11 @@ func (s *Server) handleCancelDeliveryRun(w http.ResponseWriter, _ *http.Request,
 		writeJSON(w, http.StatusInternalServerError, map[string]any{"error": "failed to cancel run"})
 		return
 	}
-	store.AuditLog(s.app, wsID, actor, "delivery.cancel", fmt.Sprintf("run=%s repo=%s", rec.Id, rec.GetString("repo_full_name")))
+	store.AuditLog(s.app, wsID, actor, "delivery.cancel", fmt.Sprintf("run=%s repo=%s", rec.ID, rec.GetString("repo_full_name")))
 	s.emitTelemetry(telemetry.Event{
 		Name:          telemetry.EventDeliveryCanceled,
 		WorkspaceID:   wsID,
-		DeliveryRunID: rec.Id,
+		DeliveryRunID: rec.ID,
 		Repo:          rec.GetString("repo_full_name"),
 		Stage:         delivery.StageCanceled,
 		Status:        delivery.StatusCanceled,
@@ -704,9 +703,9 @@ func (s *Server) handleCancelDeliveryRun(w http.ResponseWriter, _ *http.Request,
 	writeJSON(w, http.StatusOK, map[string]any{"run": runToDTO(rec)})
 }
 
-func bindingToDTO(rec *core.Record) DeliveryBindingDTO {
+func bindingToDTO(rec *store.Record) DeliveryBindingDTO {
 	return DeliveryBindingDTO{
-		ID:              rec.Id,
+		ID:              rec.ID,
 		RepoFullName:    rec.GetString("repo_full_name"),
 		WorkspaceID:     rec.GetString("workspace"),
 		CellWorkspaceID: rec.GetString("cell_workspace_id"),
@@ -717,13 +716,13 @@ func bindingToDTO(rec *core.Record) DeliveryBindingDTO {
 	}
 }
 
-func runToDTO(rec *core.Record) DeliveryRunDTO {
+func runToDTO(rec *store.Record) DeliveryRunDTO {
 	approvedAt := ""
-	if dt := rec.GetDateTime("approved_at"); !dt.IsZero() {
-		approvedAt = dt.Time().UTC().Format(time.RFC3339)
+	if dt := rec.GetTime("approved_at"); !dt.IsZero() {
+		approvedAt = dt.UTC().Format(time.RFC3339)
 	}
 	return DeliveryRunDTO{
-		ID:               rec.Id,
+		ID:               rec.ID,
 		ForgeEventID:     rec.GetString("forge_event_id"),
 		RepoFullName:     rec.GetString("repo_full_name"),
 		WorkspaceID:      rec.GetString("workspace"),

@@ -9,7 +9,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/pocketbase/pocketbase/core"
 
 	"github.com/buildytech/control-plane/internal/cells"
 	"github.com/buildytech/control-plane/internal/store"
@@ -34,23 +33,23 @@ func (s *Server) spec(wsID string) (cells.Spec, error) {
 	return cells.Spec{ID: wsID, ContourJSON: contour, GatewayKey: cells.GatewayKey(s.cfg.Secret, wsID)}, nil
 }
 
-func (s *Server) info(c *core.Record) cells.Info {
+func (s *Server) info(c *store.Record) cells.Info {
 	return cells.Info{APIPort: c.GetInt("api_port"), PreviewPort: c.GetInt("preview_port"), DataDir: c.GetString("data_dir"), HostToken: c.GetString("host_token")}
 }
 
-func (s *Server) client(c *core.Record) cells.Client {
+func (s *Server) client(c *store.Record) cells.Client {
 	return cells.Client{Port: c.GetInt("api_port"), Token: c.GetString("host_token")}
 }
 
 // ensureCell creates the workspace's cell (stopped) if it has none.
-func (s *Server) ensureCell(ctx context.Context, ws *core.Record) (*core.Record, error) {
-	l := s.lockFor(ws.Id)
+func (s *Server) ensureCell(ctx context.Context, ws *store.Record) (*store.Record, error) {
+	l := s.lockFor(ws.ID)
 	l.Lock()
 	defer l.Unlock()
-	if c, err := s.cellOf(ws.Id); err == nil {
+	if c, err := s.cellOf(ws.ID); err == nil {
 		return c, nil
 	}
-	sp, err := s.spec(ws.Id)
+	sp, err := s.spec(ws.ID)
 	if err != nil {
 		return nil, err
 	}
@@ -58,12 +57,8 @@ func (s *Server) ensureCell(ctx context.Context, ws *core.Record) (*core.Record,
 	if err != nil {
 		return nil, fmt.Errorf("create cell: %w", err)
 	}
-	col, err := s.app.FindCollectionByNameOrId(store.Cells)
-	if err != nil {
-		return nil, err
-	}
-	c := core.NewRecord(col)
-	c.Set("workspace", ws.Id)
+	c := s.app.NewRecord(store.Cells)
+	c.Set("workspace", ws.ID)
 	c.Set("driver", s.cfg.Driver.Name())
 	c.Set("status", "sleeping")
 	c.Set("api_port", in.APIPort)
@@ -76,31 +71,31 @@ func (s *Server) ensureCell(ctx context.Context, ws *core.Record) (*core.Record,
 	if err := s.app.Save(c); err != nil {
 		return nil, err
 	}
-	store.AuditLog(s.app, ws.Id, "system", "cell.create", s.cfg.Driver.Name())
+	store.AuditLog(s.app, ws.ID, "system", "cell.create", s.cfg.Driver.Name())
 	return c, nil
 }
 
 // wake starts the cell if it is not answering and waits until it does (the SLO's cell wake time is recorded).
-func (s *Server) wake(ctx context.Context, ws *core.Record) (*core.Record, error) {
+func (s *Server) wake(ctx context.Context, ws *store.Record) (*store.Record, error) {
 	c, err := s.ensureCell(ctx, ws)
 	if err != nil {
 		return nil, err
 	}
-	l := s.lockFor(ws.Id)
+	l := s.lockFor(ws.ID)
 	l.Lock()
 	defer l.Unlock()
-	if c, err = s.app.FindRecordById(store.Cells, c.Id); err != nil {
+	if c, err = s.app.FindByID(store.Cells, c.ID); err != nil {
 		return nil, err
 	}
 	cl := s.client(c)
-	if c.GetString("status") == "running" && s.cfg.Driver.Running(ws.Id) && cl.Hello(ctx) == nil {
+	if c.GetString("status") == "running" && s.cfg.Driver.Running(ws.ID) && cl.Hello(ctx) == nil {
 		return c, nil
 	}
 	if c.GetString("status") == "running" && s.cfg.Driver.Name() != "process" && cl.Hello(ctx) == nil {
 		return c, nil
 	}
 	start := time.Now()
-	sp, err := s.spec(ws.Id)
+	sp, err := s.spec(ws.ID)
 	if err != nil {
 		return nil, err
 	}
@@ -124,11 +119,11 @@ func (s *Server) wake(ctx context.Context, ws *core.Record) (*core.Record, error
 	if err := s.app.Save(c); err != nil {
 		return nil, err
 	}
-	store.AuditLog(s.app, ws.Id, "system", "cell.wake", strconv.FormatInt(ms, 10)+"ms")
+	store.AuditLog(s.app, ws.ID, "system", "cell.wake", strconv.FormatInt(ms, 10)+"ms")
 	return c, nil
 }
 
-func (s *Server) sleepCell(ctx context.Context, c *core.Record) error {
+func (s *Server) sleepCell(ctx context.Context, c *store.Record) error {
 	l := s.lockFor(c.GetString("workspace"))
 	l.Lock()
 	defer l.Unlock()
@@ -141,7 +136,7 @@ func (s *Server) sleepCell(ctx context.Context, c *core.Record) error {
 
 // MarkAllSleeping is called at boot with the process driver: no cell process survives a restart of the control plane.
 func (s *Server) MarkAllSleeping() {
-	cs, err := s.app.FindRecordsByFilter(store.Cells, "status = 'running'", "", 1000, 0)
+	cs, err := s.app.FindMany(store.Cells, "status = ?", "", 1000, 0, "running")
 	if err != nil {
 		return
 	}

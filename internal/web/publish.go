@@ -13,8 +13,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/pocketbase/dbx"
-	"github.com/pocketbase/pocketbase/core"
 
 	"github.com/buildytech/control-plane/internal/store"
 )
@@ -37,12 +35,12 @@ func (s *Server) published(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, "/p/"+slug+"/", http.StatusMovedPermanently)
 		return
 	}
-	pr, err := s.app.FindFirstRecordByFilter(store.Projects, "published_slug = {:s}", dbx.Params{"s": slug})
+	pr, err := s.app.FindFirst(store.Projects, "published_slug = ?", slug)
 	if err != nil {
 		http.NotFound(w, r)
 		return
 	}
-	if ws, err := s.app.FindRecordById(store.Workspaces, pr.GetString("workspace")); err != nil || ws.GetString("status") != "active" {
+	if ws, err := s.app.FindByID(store.Workspaces, pr.GetString("workspace")); err != nil || ws.GetString("status") != "active" {
 		http.NotFound(w, r)
 		return
 	}
@@ -66,7 +64,7 @@ func (s *Server) published(w http.ResponseWriter, r *http.Request) {
 }
 
 // projectDir finds the workspace directory inside the factory-server cell's data folder (process driver).
-func (s *Server) projectDir(c *core.Record, cellProjectID string) (string, error) {
+func (s *Server) projectDir(c *store.Record, cellProjectID string) (string, error) {
 	dir := filepath.Join(c.GetString("data_dir"), "data", "workspaces", cellProjectID)
 	st, err := os.Stat(dir)
 	if err != nil || !st.IsDir() {
@@ -77,7 +75,7 @@ func (s *Server) projectDir(c *core.Record, cellProjectID string) (string, error
 
 // publish builds a Vite project into a static site served at /p/<slug>/. The build runs on a copy of the project
 // (without node_modules), with the base path set, under a time limit.
-func (s *Server) publish(ctx context.Context, ws, pr *core.Record) (string, error) {
+func (s *Server) publish(ctx context.Context, ws, pr *store.Record) (string, error) {
 	if s.cfg.Driver.Name() != "process" {
 		return "", fmt.Errorf("publishing needs the process driver in this version")
 	}
@@ -96,7 +94,7 @@ func (s *Server) publish(ctx context.Context, ws, pr *core.Record) (string, erro
 	}
 	slug := pr.GetString("published_slug")
 	if slug == "" {
-		slug = strings.Trim(s.cfg.SlugPrefix+"-"+strings.ToLower(pr.Id), "-")
+		slug = strings.Trim(s.cfg.SlugPrefix+"-"+strings.ToLower(pr.ID), "-")
 	}
 	work := filepath.Join(s.cfg.DataDir, "publish-work", slug)
 	_ = os.RemoveAll(work)

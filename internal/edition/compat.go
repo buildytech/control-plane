@@ -155,7 +155,7 @@ var rules = []rule{
 	}},
 	{"oidc-issuers", false, func(e *Edition, l *LicenseFacts) (bool, string, string) {
 		if e.SaaS() && e.Auth != nil && e.Auth.Kind == "oidc" && len(e.Auth.Issuers) == 0 {
-			return true, "auth: oidc needs at least one issuer", "add an issuer, or use kind pocketbase and add providers in the cabinet after install"
+			return true, "auth: oidc needs at least one issuer", "add an issuer, or use kind local and add providers in the cabinet after install"
 		}
 		return false, "", ""
 	}},

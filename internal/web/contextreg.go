@@ -6,8 +6,6 @@ import (
 	"net/http"
 	"strings"
 
-	"github.com/pocketbase/dbx"
-	"github.com/pocketbase/pocketbase/core"
 
 	"github.com/buildytech/control-plane/internal/contextreg"
 	"github.com/buildytech/control-plane/internal/store"
@@ -45,7 +43,7 @@ func (s *Server) contextProvidersAPI(w http.ResponseWriter, r *http.Request) {
 	s.handleDeleteContextProvider(w, r, u, id)
 }
 
-func (s *Server) handleListContextProviders(w http.ResponseWriter, r *http.Request, u *core.Record) {
+func (s *Server) handleListContextProviders(w http.ResponseWriter, r *http.Request, u *store.Record) {
 	wsFilter := strings.TrimSpace(r.URL.Query().Get("workspaceId"))
 	var wsIDs []string
 	if wsFilter != "" {
@@ -63,13 +61,12 @@ func (s *Server) handleListContextProviders(w http.ResponseWriter, r *http.Reque
 	}
 
 	clauses := make([]string, 0, len(wsIDs))
-	params := dbx.Params{}
-	for i, id := range wsIDs {
-		k := fmt.Sprintf("w%d", i)
-		clauses = append(clauses, "workspace = {:"+k+"}")
-		params[k] = id
+	args := make([]any, 0, len(wsIDs))
+	for _, id := range wsIDs {
+		clauses = append(clauses, "workspace = ?")
+		args = append(args, id)
 	}
-	recs, err := s.app.FindRecordsByFilter(store.ContextProviders, strings.Join(clauses, " || "), "name", 200, 0, params)
+	recs, err := s.app.FindMany(store.ContextProviders, strings.Join(clauses, " OR "), "name ASC", 200, 0, args...)
 	if err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]any{"error": "failed to list context providers"})
 		return
@@ -81,7 +78,7 @@ func (s *Server) handleListContextProviders(w http.ResponseWriter, r *http.Reque
 	writeJSON(w, http.StatusOK, map[string]any{"providers": out})
 }
 
-func (s *Server) handleUpsertContextProvider(w http.ResponseWriter, r *http.Request, u *core.Record) {
+func (s *Server) handleUpsertContextProvider(w http.ResponseWriter, r *http.Request, u *store.Record) {
 	var body struct {
 		WorkspaceID   string   `json:"workspaceId"`
 		Name          string   `json:"name"`
@@ -104,7 +101,7 @@ func (s *Server) handleUpsertContextProvider(w http.ResponseWriter, r *http.Requ
 			writeJSON(w, http.StatusBadRequest, map[string]any{"error": "no workspace available for user"})
 			return
 		}
-		wsID = ws.Id
+		wsID = ws.ID
 	} else if !s.userHasWorkspace(u, wsID) {
 		writeJSON(w, http.StatusForbidden, map[string]any{"error": "forbidden workspace"})
 		return
@@ -134,19 +131,14 @@ func (s *Server) handleUpsertContextProvider(w http.ResponseWriter, r *http.Requ
 		return
 	}
 
-	rec, err := s.app.FindFirstRecordByFilter(
+	rec, err := s.app.FindFirst(
 		store.ContextProviders,
-		"workspace = {:ws} && name = {:name}",
-		dbx.Params{"ws": wsID, "name": p.Name},
+		"workspace = ? AND name = ?",
+		wsID, p.Name,
 	)
 	created := false
 	if err != nil {
-		col, cerr := s.app.FindCollectionByNameOrId(store.ContextProviders)
-		if cerr != nil {
-			writeJSON(w, http.StatusInternalServerError, map[string]any{"error": "context_providers collection unavailable"})
-			return
-		}
-		rec = core.NewRecord(col)
+		rec = s.app.NewRecord(store.ContextProviders)
 		rec.Set("workspace", wsID)
 		rec.Set("name", p.Name)
 		created = true
@@ -165,7 +157,7 @@ func (s *Server) handleUpsertContextProvider(w http.ResponseWriter, r *http.Requ
 	}
 
 	store.AuditLog(s.app, wsID, u.Email(), "context.provider.upsert",
-		fmt.Sprintf("id=%s name=%s readOnly=%v enabled=%v", rec.Id, p.Name, p.ReadOnly, p.Enabled))
+		fmt.Sprintf("id=%s name=%s readOnly=%v enabled=%v", rec.ID, p.Name, p.ReadOnly, p.Enabled))
 
 	code := http.StatusOK
 	if created {
@@ -174,8 +166,8 @@ func (s *Server) handleUpsertContextProvider(w http.ResponseWriter, r *http.Requ
 	writeJSON(w, code, map[string]any{"provider": contextProviderRecordToDTO(rec)})
 }
 
-func (s *Server) handleDeleteContextProvider(w http.ResponseWriter, _ *http.Request, u *core.Record, id string) {
-	rec, err := s.app.FindRecordById(store.ContextProviders, id)
+func (s *Server) handleDeleteContextProvider(w http.ResponseWriter, _ *http.Request, u *store.Record, id string) {
+	rec, err := s.app.FindByID(store.ContextProviders, id)
 	if err != nil {
 		writeJSON(w, http.StatusNotFound, map[string]any{"error": "context provider not found"})
 		return
@@ -194,7 +186,7 @@ func (s *Server) handleDeleteContextProvider(w http.ResponseWriter, _ *http.Requ
 	writeJSON(w, http.StatusOK, map[string]any{"deleted": id})
 }
 
-func contextProviderRecordToDTO(rec *core.Record) contextreg.Provider {
+func contextProviderRecordToDTO(rec *store.Record) contextreg.Provider {
 	var hosts []string
 	if raw := rec.GetString("egress_hosts_json"); raw != "" && raw != "null" {
 		_ = json.Unmarshal([]byte(raw), &hosts)
@@ -204,7 +196,7 @@ func contextProviderRecordToDTO(rec *core.Record) contextreg.Provider {
 		_ = json.Unmarshal([]byte(raw), &tools)
 	}
 	return contextreg.Provider{
-		ID:            rec.Id,
+		ID:            rec.ID,
 		WorkspaceID:   rec.GetString("workspace"),
 		Name:          rec.GetString("name"),
 		URL:           rec.GetString("url"),
