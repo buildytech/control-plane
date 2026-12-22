@@ -225,3 +225,110 @@ func (c Client) CreateWorkspace(ctx context.Context, name string) (string, error
 func (c Client) Do(ctx context.Context, method, path string, body, out any) error {
 	return c.do(ctx, method, path, body, out)
 }
+
+// Session represents an agent session created on factory-server.
+type Session struct {
+	ID          string `json:"id"`
+	WorkspaceID string `json:"workspaceId"`
+	Runtime     string `json:"runtime"`
+	Status      string `json:"status"`
+}
+
+// MessageOutcome is the response returned by POST /v1/workspaces/{workspaceId}/sessions/{sessionId}/messages.
+type MessageOutcome struct {
+	Status       string `json:"status"`
+	Text         string `json:"text"`
+	Error        string `json:"error,omitempty"`
+	RunID        string `json:"runId"`
+	ToolCalls    int    `json:"toolCalls"`
+	FilesChanged int    `json:"filesChanged"`
+}
+
+// VerificationGate is a single gate outcome in a VerificationReport.
+type VerificationGate struct {
+	Gate       string `json:"gate"`
+	Status     string `json:"status"`
+	Required   bool   `json:"required"`
+	DurationMs int64  `json:"durationMs,omitempty"`
+	Summary    string `json:"summary,omitempty"`
+	Command    string `json:"command,omitempty"`
+}
+
+// VerificationReport is the response returned by POST/GET /v1/workspaces/{workspaceId}/verifications.
+type VerificationReport struct {
+	ID          string             `json:"id"`
+	WorkspaceID string             `json:"workspaceId"`
+	SessionID   string             `json:"sessionId,omitempty"`
+	Commit      string             `json:"commit,omitempty"`
+	Status      string             `json:"status"`
+	Gates       []VerificationGate `json:"gates"`
+}
+
+// CreateSession creates a new coding-agent session inside a cell workspace via POST /v1/workspaces/{workspaceId}/sessions.
+func (c Client) CreateSession(ctx context.Context, workspaceID, runtime, title string) (Session, error) {
+	body := map[string]any{}
+	if strings.TrimSpace(runtime) != "" {
+		body["runtime"] = strings.TrimSpace(runtime)
+	}
+	if strings.TrimSpace(title) != "" {
+		body["title"] = strings.TrimSpace(title)
+	}
+	var out struct {
+		Session Session `json:"session"`
+	}
+	if err := c.do(ctx, http.MethodPost, "/workspaces/"+workspaceID+"/sessions", body, &out); err != nil {
+		return Session{}, err
+	}
+	if out.Session.ID == "" {
+		return Session{}, errors.New("cell POST /sessions: empty session id")
+	}
+	return out.Session, nil
+}
+
+// SendMessage runs a prompt in an existing session via POST /v1/workspaces/{workspaceId}/sessions/{sessionId}/messages.
+func (c Client) SendMessage(ctx context.Context, workspaceID, sessionID, text, modelID string) (MessageOutcome, error) {
+	body := map[string]any{
+		"text":    text,
+		"modelId": modelID,
+	}
+	var out MessageOutcome
+	if err := c.do(ctx, http.MethodPost, "/workspaces/"+workspaceID+"/sessions/"+sessionID+"/messages", body, &out); err != nil {
+		return MessageOutcome{}, err
+	}
+	return out, nil
+}
+
+// StartVerification runs the workspace Verification Harness via POST /v1/workspaces/{workspaceId}/verifications.
+func (c Client) StartVerification(ctx context.Context, workspaceID, sessionID, commit string, gates []string) (VerificationReport, error) {
+	body := map[string]any{}
+	if strings.TrimSpace(sessionID) != "" {
+		body["sessionId"] = strings.TrimSpace(sessionID)
+	}
+	if strings.TrimSpace(commit) != "" {
+		body["commit"] = strings.TrimSpace(commit)
+	}
+	if len(gates) > 0 {
+		body["gates"] = gates
+	}
+	var out struct {
+		Verification VerificationReport `json:"verification"`
+	}
+	if err := c.do(ctx, http.MethodPost, "/workspaces/"+workspaceID+"/verifications", body, &out); err != nil {
+		return VerificationReport{}, err
+	}
+	if out.Verification.ID == "" {
+		return VerificationReport{}, errors.New("cell POST /verifications: empty verification id")
+	}
+	return out.Verification, nil
+}
+
+// GetVerification fetches a recorded verification report via GET /v1/workspaces/{workspaceId}/verifications/{verificationId}.
+func (c Client) GetVerification(ctx context.Context, workspaceID, verificationID string) (VerificationReport, error) {
+	var out struct {
+		Verification VerificationReport `json:"verification"`
+	}
+	if err := c.do(ctx, http.MethodGet, "/workspaces/"+workspaceID+"/verifications/"+verificationID, nil, &out); err != nil {
+		return VerificationReport{}, err
+	}
+	return out.Verification, nil
+}

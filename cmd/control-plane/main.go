@@ -208,6 +208,9 @@ func serve() error {
 		return se.Next()
 	})
 	app.OnTerminate().BindFunc(func(e *core.TerminateEvent) error {
+		if srv != nil {
+			srv.ShutdownDelivery()
+		}
 		if p, ok := drv.(*cells.Process); ok {
 			p.StopAll()
 		}
@@ -218,6 +221,9 @@ func serve() error {
 			c := make(chan os.Signal, 1)
 			signal.Notify(c, syscall.SIGINT, syscall.SIGTERM)
 			<-c
+			if srv != nil {
+				srv.ShutdownDelivery()
+			}
 			p.StopAll()
 			os.Exit(0)
 		}()

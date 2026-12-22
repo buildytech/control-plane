@@ -156,6 +156,25 @@ The control plane includes built-in, stdlib-only code forge integrations (`inter
   - `GET /_cp/api/forge/checks?owner=...&repo=...&ref=...&installation_id=...` — queries live GitHub Check Runs and Commit Statuses using a scoped GitHub App installation token and returns a normalized `ChecksSummary` (`passed` | `failed` | `pending` | `unknown`).
 - Optional `CP_GITHUB_API_BASE` overrides the GitHub REST API base URL (for GitHub Enterprise Server or local testing).
 
+
+## Delivery Line orchestrator
+
+Signed Forge webhook events persisted in `forge_events` automatically feed the Delivery Line orchestrator (`internal/delivery`):
+
+- **Repository bindings (`forge_bindings`)**: map `repo_full_name` to a tenant `workspace`, optional `cell_workspace_id`, and per-repository automation flags (`enabled`, `auto_ci_fix`, `auto_pr_review`, `auto_issue_intake`).
+- **Trigger policy**:
+  - `ci_autofix`: failing `check_run`, `check_suite`, `workflow_run`, `pipeline`, or `job` conclusions (`failure`, `timed_out`, `action_required`, `failed`).
+  - `pr_review_fix`: `pull_request_review` with `changes_requested`, or PR comments mentioning `@factory` / `/factory` (bot senders are suppressed to avoid bot loops).
+  - `issue_intake`: `issues` events with `opened` or `labeled` (`factory` / `agent`) when `auto_issue_intake` is enabled.
+- **Stages and mandatory human approval gate (`delivery_runs`)**:
+  - Automated runs progress through `intake` → `code` → `verify` → `awaiting_approval` by waking the workspace's `factory-server` cell and calling `POST /v1/workspaces`, `POST /v1/workspaces/{id}/sessions`, `POST /v1/workspaces/{id}/sessions/{sid}/messages`, and `POST /v1/workspaces/{id}/verifications`.
+  - Automated runs **never** self-approve, merge, or deploy to production; they stop at `awaiting_approval` until a signed-in workspace member explicitly approves (`approved`) or cancels (`canceled`).
+- **Authenticated Delivery API**:
+  - `GET /_cp/api/delivery/bindings` & `POST /_cp/api/delivery/bindings` — list or upsert repository-to-workspace bindings.
+  - `GET /_cp/api/delivery/runs` — list delivery runs for the signed-in user's workspaces (filterable by `repo`, `stage`, `limit`).
+  - `POST /_cp/api/delivery/runs/{id}/approve` — human approval gate (`awaiting_approval` → `approved`, audited).
+  - `POST /_cp/api/delivery/runs/{id}/cancel` — cancel a non-terminal run (`→ canceled`, audited).
+
 ## Test stands
 
 `scripts/box-stands.sh` starts saas-ru, saas-eu, a private-browser server, the test issuer, the edge and an ngrok tunnel on

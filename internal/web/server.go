@@ -22,6 +22,7 @@ import (
 	"github.com/buildytech/control-plane/internal/auth"
 	"github.com/buildytech/control-plane/internal/billing"
 	"github.com/buildytech/control-plane/internal/cells"
+	"github.com/buildytech/control-plane/internal/delivery"
 	"github.com/buildytech/control-plane/internal/edition"
 	"github.com/buildytech/control-plane/internal/forge"
 	"github.com/buildytech/control-plane/internal/gateway"
@@ -46,7 +47,11 @@ type Config struct {
 	MasterKey    []byte              // encrypts secrets in the database (CP_MASTER_KEY)
 	ForgeTokens  forge.TokenProvider // optional override for GitHub App token minting (defaults to CP_GITHUB_APP_*)
 	ForgeAPIBase string              // optional GitHub API base override (defaults to CP_GITHUB_API_BASE)
-	OnForgeEvent forge.EventHandler  // optional callback invoked on newly accepted forge webhook events
+	OnForgeEvent     forge.EventHandler                                            // optional callback invoked on newly accepted forge webhook events
+	DeliveryRuntime  string                                                        // optional agent runtime override for Delivery Line runs
+	DeliveryModel    string                                                        // optional model id override for Delivery Line runs
+	DeliveryGates    []string                                                      // optional verification gates override for Delivery Line runs
+	DeliveryExecutor func(ctx context.Context, ws *core.Record) (delivery.Executor, error) // optional executor factory (defaults to waking the workspace cell)
 }
 
 // Server is the control plane.
@@ -59,15 +64,30 @@ type Server struct {
 	gw          *gateway.Gateway
 	forgeChecks *forge.ChecksClient
 
-	mu      sync.Mutex
-	wakeMu  map[string]*sync.Mutex
-	touched map[string]time.Time
-	oidc    map[int]auth.Client
+	mu             sync.Mutex
+	wakeMu         map[string]*sync.Mutex
+	touched        map[string]time.Time
+	oidc           map[int]auth.Client
+	activeRuns     map[string]context.CancelFunc
+	deliveryCtx    context.Context
+	deliveryCancel context.CancelFunc
+	deliveryWG     sync.WaitGroup
 }
 
 // New builds the server; it does not start cells.
 func New(app core.App, cfg Config) (*Server, error) {
-	s := &Server{cfg: cfg, app: app, ed: cfg.Edition, wakeMu: map[string]*sync.Mutex{}, touched: map[string]time.Time{}, oidc: map[int]auth.Client{}}
+	dCtx, dCancel := context.WithCancel(context.Background())
+	s := &Server{
+		cfg:            cfg,
+		app:            app,
+		ed:             cfg.Edition,
+		wakeMu:         map[string]*sync.Mutex{},
+		touched:        map[string]time.Time{},
+		oidc:           map[int]auth.Client{},
+		activeRuns:     map[string]context.CancelFunc{},
+		deliveryCtx:    dCtx,
+		deliveryCancel: dCancel,
+	}
 	secure := strings.HasPrefix(cfg.PublicURL, "https://")
 	s.sess = &auth.Sessions{Key: cfg.Secret, Cookie: "cp_" + cookieSafe(cfg.Edition.Edition), Secure: secure, TTL: 14 * 24 * time.Hour}
 	if cfg.Edition.Billing != nil {
@@ -151,6 +171,8 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		s.webhook(w, r)
 	case strings.HasPrefix(p, "/_cp/api/forge/"):
 		s.forgeAPI(w, r)
+	case strings.HasPrefix(p, "/_cp/api/delivery/"):
+		s.deliveryAPI(w, r)
 	case strings.HasPrefix(p, "/p/"):
 		s.published(w, r)
 	case p == "/_cp" || strings.HasPrefix(p, "/_cp/"):

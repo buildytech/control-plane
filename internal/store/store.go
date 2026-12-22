@@ -27,7 +27,9 @@ const (
 	Identities   = "identities"
 	OIDCClients  = "oidc_clients"
 	LoginLinks   = "login_links"
-	ForgeEvents  = "forge_events"
+	ForgeEvents   = "forge_events"
+	ForgeBindings = "forge_bindings"
+	DeliveryRuns  = "delivery_runs"
 )
 
 func text(name string, required bool) *core.TextField {
@@ -145,6 +147,45 @@ func specs() []spec {
 		}, [][4]string{
 			{"idx_forge_events_delivery", "1", "provider, delivery_id", ""},
 			{"idx_forge_events_repo", "0", "repo_full_name", ""},
+		}},
+		{ForgeBindings, func(a core.App) ([]core.Field, error) {
+			return r(a,
+				text("repo_full_name", true),
+				[3]string{"workspace", Workspaces, "1"},
+				text("cell_workspace_id", false),
+				&core.BoolField{Name: "enabled"},
+				&core.BoolField{Name: "auto_ci_fix"},
+				&core.BoolField{Name: "auto_pr_review"},
+				&core.BoolField{Name: "auto_issue_intake"},
+			)
+		}, [][4]string{
+			{"idx_forge_bindings_repo", "1", "repo_full_name", ""},
+			{"idx_forge_bindings_ws", "0", "workspace", ""},
+		}},
+		{DeliveryRuns, func(a core.App) ([]core.Field, error) {
+			return r(a,
+				text("forge_event_id", false),
+				text("repo_full_name", true),
+				[3]string{"workspace", Workspaces, "1"},
+				text("cell_workspace_id", false),
+				text("trigger_kind", true),
+				text("ref", false),
+				text("head_sha", false),
+				num("pr_number"),
+				num("issue_number"),
+				text("stage", true),
+				text("status", true),
+				text("factory_session_id", false),
+				text("factory_run_id", false),
+				text("verify_status", false),
+				text("summary", false),
+				text("error", false),
+				text("approved_by", false),
+				&core.DateField{Name: "approved_at"},
+			)
+		}, [][4]string{
+			{"idx_delivery_runs_ws", "0", "workspace", ""},
+			{"idx_delivery_runs_repo", "0", "repo_full_name", ""},
 		}},
 	}
 }

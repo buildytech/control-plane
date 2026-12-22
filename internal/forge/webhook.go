@@ -44,6 +44,9 @@ type DeliveryEvent struct {
 	CheckName       string    `json:"checkName,omitempty"`
 	CheckConclusion string    `json:"checkConclusion,omitempty"`
 	Sender          string    `json:"sender,omitempty"`
+	ReviewState     string    `json:"reviewState,omitempty"`
+	CommentBody     string    `json:"commentBody,omitempty"`
+	Label           string    `json:"label,omitempty"`
 	ReceivedAt      time.Time `json:"receivedAt"`
 	RawSummary      string    `json:"rawSummary,omitempty"`
 }
@@ -147,6 +150,7 @@ func ParseGitHubWebhook(headers http.Header, body []byte, secret string) (Delive
 	switch eventType {
 	case "issues":
 		ev.IssueNumber = p.Issue.Number
+		ev.Label = p.Label.Name
 		ev.RawSummary = compactSummary(fmt.Sprintf("issue #%d %s: %s", p.Issue.Number, p.Action, p.Issue.Title))
 	case "pull_request":
 		ev.PRNumber = p.PullRequest.Number
@@ -163,6 +167,8 @@ func ParseGitHubWebhook(headers http.Header, body []byte, secret string) (Delive
 		if ev.HeadSHA == "" {
 			ev.HeadSHA = p.PullRequest.Head.SHA
 		}
+		ev.ReviewState = p.Review.State
+		ev.CommentBody = compactSummary(p.Review.Body)
 		ev.RawSummary = compactSummary(fmt.Sprintf("pr #%d review %s (%s)", ev.PRNumber, p.Action, p.Review.State))
 	case "pull_request_review_comment":
 		ev.PRNumber = p.PullRequest.Number
@@ -171,12 +177,14 @@ func ParseGitHubWebhook(headers http.Header, body []byte, secret string) (Delive
 		if ev.HeadSHA == "" {
 			ev.HeadSHA = p.PullRequest.Head.SHA
 		}
+		ev.CommentBody = compactSummary(p.Comment.Body)
 		ev.RawSummary = compactSummary(fmt.Sprintf("pr #%d review comment %s", ev.PRNumber, p.Action))
 	case "issue_comment":
 		ev.IssueNumber = p.Issue.Number
 		if len(p.Issue.PullRequest) > 0 && string(p.Issue.PullRequest) != "null" {
 			ev.PRNumber = p.Issue.Number
 		}
+		ev.CommentBody = compactSummary(p.Comment.Body)
 		ev.RawSummary = compactSummary(fmt.Sprintf("issue #%d comment %s", p.Issue.Number, p.Action))
 	case "check_run":
 		ev.CheckName = p.CheckRun.Name
@@ -299,6 +307,7 @@ func ParseGitLabWebhook(headers http.Header, body []byte, secret string) (Delive
 		if p.Issue.IID > 0 {
 			ev.IssueNumber = p.Issue.IID
 		}
+		ev.CommentBody = compactSummary(p.ObjectAttributes.Note)
 		ev.RawSummary = compactSummary(fmt.Sprintf("note on %s", p.ObjectAttributes.NoteableType))
 	case "pipeline":
 		ev.EventType = "workflow_run"
@@ -386,13 +395,19 @@ type githubPayload struct {
 		} `json:"head"`
 	} `json:"pull_request"`
 
+	Label struct {
+		Name string `json:"name"`
+	} `json:"label"`
+
 	Review struct {
 		State    string `json:"state"`
+		Body     string `json:"body"`
 		CommitID string `json:"commit_id"`
 	} `json:"review"`
 
 	Comment struct {
 		CommitID string `json:"commit_id"`
+		Body     string `json:"body"`
 	} `json:"comment"`
 
 	CheckRun struct {
@@ -463,6 +478,7 @@ type gitlabPayload struct {
 		SHA          string `json:"sha"`
 		SourceBranch string `json:"source_branch"`
 		NoteableType string `json:"noteable_type"`
+		Note         string `json:"note"`
 		LastCommit   struct {
 			ID string `json:"id"`
 		} `json:"last_commit"`

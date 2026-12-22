@@ -88,7 +88,7 @@ func (s *Server) writeWebhookError(w http.ResponseWriter, provider string, err e
 }
 
 func (s *Server) ingestForgeEvent(w http.ResponseWriter, ctx context.Context, ev forge.DeliveryEvent) {
-	duplicate, err := s.saveForgeEvent(ev)
+	eventID, duplicate, err := s.saveForgeEvent(ev)
 	if err != nil {
 		log.Printf("forge webhook %s save error: %v", ev.Provider, err)
 		writeJSON(w, http.StatusInternalServerError, map[string]any{"error": "failed to persist event"})
@@ -106,6 +106,7 @@ func (s *Server) ingestForgeEvent(w http.ResponseWriter, ctx context.Context, ev
 	}
 
 	store.AuditLog(s.app, "", "forge:"+ev.Provider, "forge.webhook."+ev.EventType, fmt.Sprintf("%s delivery=%s", ev.RepoFullName, ev.DeliveryID))
+	s.handleForgeEventForDelivery(ev, eventID)
 	if s.cfg.OnForgeEvent != nil {
 		s.cfg.OnForgeEvent(ctx, ev)
 	}
@@ -118,18 +119,18 @@ func (s *Server) ingestForgeEvent(w http.ResponseWriter, ctx context.Context, ev
 	})
 }
 
-func (s *Server) saveForgeEvent(ev forge.DeliveryEvent) (duplicate bool, err error) {
-	if _, err := s.app.FindFirstRecordByFilter(
+func (s *Server) saveForgeEvent(ev forge.DeliveryEvent) (eventID string, duplicate bool, err error) {
+	if existing, err := s.app.FindFirstRecordByFilter(
 		store.ForgeEvents,
 		"provider = {:p} && delivery_id = {:d}",
 		dbx.Params{"p": ev.Provider, "d": ev.DeliveryID},
 	); err == nil {
-		return true, nil
+		return existing.Id, true, nil
 	}
 
 	col, err := s.app.FindCollectionByNameOrId(store.ForgeEvents)
 	if err != nil {
-		return false, err
+		return "", false, err
 	}
 	rec := core.NewRecord(col)
 	rec.Set("delivery_id", ev.DeliveryID)
@@ -155,16 +156,16 @@ func (s *Server) saveForgeEvent(ev forge.DeliveryEvent) (duplicate bool, err err
 
 	if err := s.app.Save(rec); err != nil {
 		// Handle concurrent duplicate delivery racing past the initial lookup.
-		if _, findErr := s.app.FindFirstRecordByFilter(
+		if existing, findErr := s.app.FindFirstRecordByFilter(
 			store.ForgeEvents,
 			"provider = {:p} && delivery_id = {:d}",
 			dbx.Params{"p": ev.Provider, "d": ev.DeliveryID},
 		); findErr == nil {
-			return true, nil
+			return existing.Id, true, nil
 		}
-		return false, err
+		return "", false, err
 	}
-	return false, nil
+	return rec.Id, false, nil
 }
 
 func (s *Server) forgeAPI(w http.ResponseWriter, r *http.Request) {
